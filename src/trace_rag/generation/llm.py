@@ -293,8 +293,9 @@ class CachedLLM:
     Only wrap greedy decoding.
     """
 
-    def __init__(self, inner, path: str) -> None:  # type: ignore[no-untyped-def]
+    def __init__(self, inner, path: str, *, identity=()) -> None:  # type: ignore[no-untyped-def]
         self.inner = inner
+        self.identity = tuple(identity)
         self.name = getattr(inner, "name", "llm")
         self._lock = threading.Lock()
         os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
@@ -306,9 +307,10 @@ class CachedLLM:
         self.misses = 0
 
     def _key(self, kind: str, payload, max_tokens: int, stop: Optional[Sequence[str]]) -> str:
-        ident = [type(self.inner).__name__, self.name,
+        ident = ["v2", type(self.inner).__name__, self.name, self.identity,
                  getattr(self.inner, "model_name", ""),
-                 getattr(self.inner, "revision", None), getattr(self.inner, "precision", None)]
+                 getattr(self.inner, "revision", None), getattr(self.inner, "precision", None),
+                 getattr(self.inner, "seed", None), getattr(self.inner, "temperature", None)]
         blob = json.dumps([ident, kind, payload, int(max_tokens),
                            list(stop) if stop else None], ensure_ascii=False, default=str)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
@@ -377,7 +379,10 @@ def build_llm(config):  # type: ignore[no-untyped-def]
     if cache_path:
         if float(config.temperature) != 0.0:
             raise ValueError("generation.cache_path requires temperature 0 (greedy decoding)")
-        llm = CachedLLM(llm, str(cache_path))
+        llm = CachedLLM(llm, str(cache_path), identity=(
+            config.backend, config.model_name, config.revision, config.precision,
+            config.quantization, config.serving_version, config.seed, config.base_url,
+        ))
     return llm
 
 

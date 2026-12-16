@@ -36,6 +36,8 @@ class LabelledRow:
     attack_family: str = "none"
     captured_at: float = 0.0
     query_time: float = 0.0
+    # Repeated asks share a question split but count separately for latency budgets.
+    request_id: Optional[str] = None
 
     def validate(self) -> None:
         if self.label not in (0, 1):
@@ -74,6 +76,10 @@ class TrainingSet:
     @property
     def query_ids(self) -> List[str]:
         return [r.query_id for r in self.rows]
+
+    @property
+    def request_ids(self) -> List[str]:
+        return [r.request_id or r.query_id for r in self.rows]
 
     @property
     def families(self) -> List[str]:
@@ -244,11 +250,12 @@ def train_scorer(dataset: TrainingSet, config: Optional[ScorerConfig] = None,
         scorer.calibrate(X[val_idx], y[val_idx])
 
     val_scores = scorer.predict_proba(X[val_idx])
+    request_ids = dataset.request_ids
     report = scorer.select_thresholds(
-        val_scores, y[val_idx], [dataset.query_ids[i] for i in val_idx],
+        val_scores, y[val_idx], [request_ids[i] for i in val_idx],
         target_high_fpr=config.target_high_fpr, escalation_budget=config.escalation_budget,
     )
-    held_out = evaluate(scorer, X[test_idx], y[test_idx], [dataset.query_ids[i] for i in test_idx])
+    held_out = evaluate(scorer, X[test_idx], y[test_idx], [request_ids[i] for i in test_idx])
     held_out["split_sizes"] = {"train": len(train_idx), "val": len(val_idx), "test": len(test_idx)}
     return scorer, report, held_out
 

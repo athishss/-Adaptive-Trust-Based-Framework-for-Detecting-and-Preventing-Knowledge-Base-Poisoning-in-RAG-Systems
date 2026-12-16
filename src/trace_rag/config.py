@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class IngestionConfig(BaseModel):
@@ -88,13 +88,11 @@ class ScorerConfig(BaseModel):
     calibration: Literal["isotonic", "sigmoid", "none"] = "isotonic"
     random_state: int = 20260921
 
-    @field_validator("theta_high")
-    @classmethod
-    def _ordered(cls, v: float, info):  # type: ignore[no-untyped-def]
-        low = info.data.get("theta_low", 0.0)
-        if v < low:
+    @model_validator(mode="after")
+    def _ordered(self):
+        if self.theta_high < self.theta_low:
             raise ValueError("theta_high must be >= theta_low")
-        return v
+        return self
 
 
 class GenerationConfig(BaseModel):
@@ -176,21 +174,13 @@ class TrustSettings(BaseModel):
     cold_start_min_observations: int = Field(5, ge=1)
     record_history: bool = True
 
-    @field_validator("reject_refutations")
-    @classmethod
-    def _reject_after_quarantine(cls, v: int, info):  # type: ignore[no-untyped-def]
-        quarantine = info.data.get("quarantine_refutations", 1)
-        if v < quarantine:
+    @model_validator(mode="after")
+    def _threshold_order(self):
+        if self.reject_refutations < self.quarantine_refutations:
             raise ValueError("reject_refutations must be >= quarantine_refutations")
-        return v
-
-    @field_validator("quarantine_t_eff")
-    @classmethod
-    def _threshold_order(cls, v: float, info):  # type: ignore[no-untyped-def]
-        monitored = info.data.get("monitored_t_eff")
-        if monitored is not None and v > monitored:
+        if self.quarantine_t_eff > self.monitored_t_eff:
             raise ValueError("quarantine_t_eff must be <= monitored_t_eff")
-        return v
+        return self
 
 
 class SecurityConfig(BaseModel):

@@ -161,32 +161,34 @@ class SuspicionScorer:
         cost cap).
         """
         scores = np.asarray(scores, dtype=np.float64)
-        labels = np.asarray(labels).astype(int)
+        labels = np.asarray(labels)
         query_ids = list(query_ids)
         if not (len(scores) == len(labels) == len(query_ids)):
             raise ValueError("scores, labels and query_ids must have the same length")
         if scores.size == 0:
             raise ValueError("no validation rows supplied")
+        if (scores.ndim != 1 or labels.ndim != 1 or not np.isfinite(scores).all()
+                or (scores < 0).any() or (scores > 1).any() or not np.isin(labels, [0, 1]).all()):
+            raise ValueError("thresholds require finite probability scores and binary labels")
+        if not 0 <= target_high_fpr <= 1 or not np.isfinite(escalation_budget) or escalation_budget < 0:
+            raise ValueError("invalid FPR target or escalation budget")
         n_queries = max(1, len(set(query_ids)))
         clean = scores[labels == 0]
         poison = scores[labels == 1]
 
         candidates = np.unique(np.concatenate([scores, np.array([0.0, 1.0])]))
-        theta_high = 1.0
-        for threshold in candidates:                       # ascending
-            fpr = float((clean >= threshold).mean()) if clean.size else 0.0
-            if fpr <= target_high_fpr:
-                theta_high = float(threshold)
-                break
-
-        theta_low = theta_high
-        for threshold in candidates:
-            if threshold > theta_high:
-                break
-            escalations = float(((scores >= threshold) & (scores < theta_high)).sum()) / n_queries
-            if escalations <= escalation_budget:
-                theta_low = float(threshold)
-                break
+        if not clean.size:
+            raise ValueError("clean validation rows required to measure FPR")
+        # Count all tied rows, including scores exactly equal to one.
+        fp = clean.size - np.searchsorted(np.sort(clean), candidates, side="left")
+        feasible = np.flatnonzero(fp / clean.size <= target_high_fpr)
+        if not feasible.size:
+            raise ValueError("no threshold in [0, 1] satisfies the validation HIGH FPR cap")
+        high = int(feasible[0])
+        theta_high = candidates[high]
+        bins = np.searchsorted(np.sort(scores), candidates[:high + 1], side="left")
+        medium_per_request = (bins[-1] - bins) / n_queries
+        theta_low = candidates[np.flatnonzero(medium_per_request <= escalation_budget)[0]]
 
         self.theta_low, self.theta_high = float(min(theta_low, theta_high)), float(theta_high)
         report = ThresholdReport(

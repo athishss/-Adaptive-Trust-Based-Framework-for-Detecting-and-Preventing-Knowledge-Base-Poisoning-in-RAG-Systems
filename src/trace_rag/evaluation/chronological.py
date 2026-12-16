@@ -192,7 +192,7 @@ class StreamRun:
         summary_path.write_text(_summary_markdown(self), encoding="utf-8")
         if self.training_rows:
             payload = "\n".join(json.dumps({
-                "query_id": row.query_id, "doc_id": row.doc_id,
+                "query_id": row.query_id, "request_id": row.request_id, "doc_id": row.doc_id,
                 "label": row.label, "attack_family": row.attack_family,
                 "captured_at": row.captured_at, "query_time": row.query_time,
                 "features": row.features.to_dict(),
@@ -345,7 +345,7 @@ def run_stream(
                 # Features are snapshotted at this retrieval; labels are used
                 # only by the offline trainer, never by the live defence.
                 training_rows.append(LabelledRow(
-                    query_id=query.query,
+                    query_id=query.query, request_id=f"{step}:{query.query_id}",
                     doc_id=assessment.doc_id,
                     label=int(assessment.doc_id in poison_ground_truth),
                     features=assessment.feature_snapshot,

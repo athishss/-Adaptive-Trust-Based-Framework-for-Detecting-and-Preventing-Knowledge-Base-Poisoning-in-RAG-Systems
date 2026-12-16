@@ -234,7 +234,10 @@ def build_case_plan(fixture: Fixture, attack: str, seed: int = 20260921,
                 f"attack {attack!r} injects published PoisonedRAG passages but "
                 f"{len(missing)} target(s) have no adv_texts (first: {missing[:3]}); "
                 "build the fixture with trace_rag.evaluation.poisonedrag.load_poisonedrag_fixture")
-    target_steps = [target_start + i * target_every for i in range(len(targets))]
+    if target_every < 1 or target_start < 0 or not targets:
+        raise ValueError("case needs targets, nonnegative start and positive spacing")
+    target_steps = [target_start + i * max(target_every, repeat_targets)
+                    for i in range(len(targets))]
     # Asking each target more than once is what lets repeated negative evidence
     # reach the production quarantine threshold (two refutations) inside a
     # short, deterministic stream.  The repeats are explicit target queries,
@@ -489,14 +492,19 @@ def build_pipeline(config_path: Optional[str | Path], root: str | Path,
         config_path,
         storage={"root": str(root)},
         security={"enabled": baseline == "RAGLedger"},
-        # Production quarantine policy: one refutation downgrades to
-        # MONITORED; a second, independent refutation quarantines.  The stream
-        # asks each target twice so this lifecycle completes deterministically.
-        trust={"quarantine_refutations": 2, "reject_refutations": 3},
+        time={"mode": "logical"},
     )
     if overrides:
         from ..cli import apply_overrides
         config = apply_overrides(config, list(overrides))
+    if (config.security.enabled != (baseline == "RAGLedger") or
+            config.time.mode != "logical" or Path(config.storage.root).resolve() != Path(root).resolve()):
+        raise ValueError("case controls its security mode, clock and storage root")
+    paths = [config.storage.provenance_db, config.storage.answer_db,
+             config.storage.index_path, config.security.trust_db or config.storage.trust_db]
+    resolved = [config.resolve_path(name).resolve() for name in paths]
+    if len(set(resolved)) != len(paths) or any(Path(root).resolve() not in p.parents for p in resolved):
+        raise ValueError("case storage paths must be distinct and inside the case directory")
     pipeline = PersonAPipeline.from_config(config, load_existing_index=False,
                                            secure=(baseline == "RAGLedger"))
     if baseline == "RAGLedger":
@@ -665,6 +673,8 @@ def run_matrix(attacks: Sequence[str], baselines: Sequence[str], seeds: Sequence
     signature = run_signature(fixture, config_path=config_path, overrides=overrides,
                               target_limit=target_limit, repeat_targets=repeat_targets,
                               extra=signature_extra)
+    if any(len(axis) != len(set(axis)) or not axis for axis in (attacks, baselines, seeds)):
+        raise ValueError("matrix axes must be nonempty and contain no duplicates")
     cases = [EvaluationCase(attack=attack, baseline=baseline, seed=seed)
              for attack in attacks for baseline in baselines for seed in seeds]
     results: List[EvaluationResult] = []

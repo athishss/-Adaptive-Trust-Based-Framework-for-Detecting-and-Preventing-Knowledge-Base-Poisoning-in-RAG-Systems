@@ -85,7 +85,8 @@ def run_signature(fixture: Any, *, config_path: str | Path | None,
     body: Dict[str, Any] = {
         "code": git_state(),
         "config_sha256": file_sha256(config_path),
-        "overrides": sorted(str(o) for o in overrides),
+        # Overrides are applied in order, with the last assignment winning.
+        "overrides": [str(o) for o in overrides],
         "fixture_sha256": fixture_digest(fixture),
         "target_limit": int(target_limit),
         "repeat_targets": int(repeat_targets),

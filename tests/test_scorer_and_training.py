@@ -33,6 +33,18 @@ def _row(query_id: str, tag: str, label: int, values: np.ndarray, family: str) -
                        label=label, features=FeatureSnapshot(signals, extras), attack_family=family)
 
 
+def test_repeated_requests_share_question_split_but_not_budget():
+    dataset = synthetic_dataset(n_questions=40, seed=5)
+    from dataclasses import replace
+    twice = TrainingSet()
+    for repeat in range(2):
+        twice.extend(replace(row, request_id=f"{row.query_id}:{repeat}") for row in dataset.rows)
+    _, report, _ = train_scorer(twice, ScorerConfig(calibration="sigmoid"))
+    assert len(set(twice.query_ids)) == 40
+    assert len(set(twice.request_ids)) == 80
+    assert report.n_queries == 16
+
+
 def test_heuristic_scorer_runs_without_training():
     scorer = HeuristicScorer()
     high = FeatureSnapshot(SignalVector(1, 1, 1, 1, 1, 1), {})

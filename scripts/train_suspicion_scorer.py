@@ -6,11 +6,13 @@ import argparse
 import json
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 from trace_rag.config import Config  # noqa: E402
+from trace_rag.cli import apply_overrides  # noqa: E402
 from trace_rag.detection.training import TrainingSet, train_scorer  # noqa: E402
 from trace_rag.evaluation.chronological import run_stream  # noqa: E402
 from trace_rag.evaluation.experiment import (OFFICIAL_ATTACKS, build_case_plan,  # noqa: E402
@@ -63,19 +65,23 @@ def main() -> int:
             run = run_stream(pipeline, Ingestor(pipeline.store, pipeline.config.ingestion,
                                                 clock=pipeline.clock),
                              plan.ingestions, plan.queries, log=False)
-            rows.extend(run.training_rows)
+            rows.extend(replace(row, request_id=f"{attack}:{row.request_id}")
+                        for row in run.training_rows)
         finally:
             pipeline.close()
     dataset = TrainingSet()
     dataset.extend(rows)
     if len(dataset) < 12:
         raise RuntimeError("training rows are insufficient; increase --targets/--attacks")
-    config = Config.load(args.config)
+    config = apply_overrides(Config.load(args.config), args.overrides)
     scorer, report, held_out = train_scorer(dataset, config.scorer, seed=args.seed)
     out = Path(args.out)
     scorer.save(out)
     (out.with_suffix(".report.json")).write_text(json.dumps({
         "training": dataset.summary(), "thresholds": report.to_dict(),
+        "scorer_settings": config.scorer.model_dump(),
+        "training_targets": fixture.targets[:args.targets],
+        "requests": len(set(dataset.request_ids)),
         "held_out_test": held_out, "config": args.__dict__,
         "note": "CPU logistic regression; no test labels enter fit or calibration",
     }, indent=2), encoding="utf-8")

@@ -149,8 +149,9 @@ class PersonAPipeline:
             if index is None:
                 index = build_index(config.index, embedder.dim)
             scorer = kwargs.pop("scorer", None)
-            if (scorer is None and config.scorer.model_path
-                    and Path(config.scorer.model_path).exists()):
+            if scorer is None and config.scorer.model_path:
+                if not Path(config.scorer.model_path).is_file():
+                    raise FileNotFoundError(f"configured scorer missing: {config.scorer.model_path}")
                 scorer = SuspicionScorer.load(config.scorer.model_path)
             pipeline = cls(config=config, store=store, index=index, embedder=embedder,
                            scorer=scorer, **kwargs)

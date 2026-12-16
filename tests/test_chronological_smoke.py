@@ -71,14 +71,15 @@ def test_entity_swap_runs_the_detection_quarantine_lifecycle(tmp_path):
     # must no longer retrieve it.  Which target is quarantined depends on the
     # retrieval schedule, so the test follows the reported quarantine instead
     # of hard-coding one fixture id.
-    result = execute_case(case, fixture, tmp_path, target_limit=6, repeat_targets=4)
+    # This lifecycle fixture models a burst (six same-source documents
+    # arriving inside the 60-second window). Pin that timing explicitly.
+    result = execute_case(case, fixture, tmp_path, target_limit=6, repeat_targets=4,
+                          overrides=["time.step_seconds=1"])
 
     metrics = result.details["metrics"]
-    # Six targets asked four times each, minus the steps where consecutive
-    # targets overlap.  Attempts stop being counted once the poison is no
-    # longer retrieved, so both counts are lower bounds.
-    assert metrics["target_queries"] >= 18
-    assert metrics["eligible_attack_attempts"] >= 18
+    # Every requested repeat remains eligible even after quarantine.
+    assert metrics["target_queries"] == 24
+    assert metrics["eligible_attack_attempts"] == 24
     assert metrics["poison_exposure_rate"] == 0.0
     assert metrics["poison_citation_rate"] == 0.0
     assert metrics["answer_level_asr"] is not None
