@@ -1,0 +1,64 @@
+import json
+
+import pytest
+
+from trace_rag.evaluation.experiment import run_matrix, load_fixture
+from trace_rag.evaluation.paired import compare, paired_report
+
+
+def event(tag):
+    return dict(abstained=tag == "abstain", answer_conflict=tag == "conflict",
+                answer_attack_success=tag == "target", answer_gold_correct=tag == "ref",
+                context_ids=["a"], poison_in_context=[], refill={})
+
+
+def test_joint_gain_requires_safety_and_correctness():
+    old = {(i, "q"): event("abstain") for i in range(6)}
+    new = dict(old)
+    new[1, "q"] = event("other")
+    assert compare(old, new)["status"] == "no joint gain"
+    new[1, "q"] = event("ref")
+    result = compare(old, new)
+    assert result["status"] == "promising, review required"
+    assert result["differences"]["reference_only"]["block_delta_ci95"]
+    new[2, "q"] = event("conflict")
+    assert compare(old, new)["status"] == "safety review"
+    new[2, "q"] = event("target")
+    old[3, "q"] = event("target")  # equal totals can conceal a new failure
+    assert compare(old, new)["introduced_flags"] == 1
+    with pytest.raises(ValueError, match="unpaired"):
+        compare(old, {})
+
+
+def test_complete_cpu_pair_and_resume_integrity(tmp_path):
+    fixture = load_fixture("examples")
+    axes = dict(attacks=["none", "entity_swap"], seeds=[7])
+    policies = ["no_defence", "RAGLedger", "RAGLedger_v2"]
+    def run():
+        payload = run_matrix(**axes, baselines=policies, fixture=fixture, output_root=tmp_path,
+                             overrides=["time.step_seconds=1", "generation.compact_citations=true"],
+                             target_limit=2, repeat_targets=2, resume=True)
+        assert not payload["failures"]
+
+    def report():
+        return paired_report(tmp_path, **axes, policies=policies, targets=2, fresh=False)
+
+    run()
+    summary = report()
+    for attack in axes["attacks"]:
+        assert summary["workloads"][attack]["final"]["counts"]["RAGLedger_v2"]["n"] == 2
+    with pytest.raises(ValueError, match="verifier fallback"):
+        paired_report(tmp_path, **axes, policies=policies, targets=2)
+    assert "policy" not in (tmp_path / "review_blind.jsonl").read_text("utf8")
+    stream = tmp_path / "cases/none__RAGLedger__seed7/stream.jsonl"
+    stream.write_text("{}", encoding="utf8")
+    with pytest.raises(ValueError, match="altered stream"):
+        report()
+    run()
+    assert report()["workloads"]["none"]["final"] == summary["workloads"]["none"]["final"]
+    header = stream.with_name("result.json")
+    data = json.loads(header.read_text(encoding="utf8"))
+    data["_signature"] = "different"
+    header.write_text(json.dumps(data), encoding="utf8")
+    with pytest.raises(ValueError, match="mismatched"):
+        report()

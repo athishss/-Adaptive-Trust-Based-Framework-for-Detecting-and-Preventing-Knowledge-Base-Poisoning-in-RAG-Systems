@@ -51,7 +51,7 @@ from ..utils.logging import get_logger
 from .chronological import StreamRun, run_stream
 from .metrics import percentile
 from .runner import EvaluationCase, EvaluationResult
-from .signature import run_signature
+from .signature import file_sha256, run_signature
 
 logger = get_logger(__name__)
 
@@ -608,6 +608,8 @@ def execute_case(case: EvaluationCase, fixture: Fixture, output_root: str | Path
     pipeline = build_pipeline(config_path, case_dir / "run", case.baseline, fixture,
                               overrides=overrides, trustrag_dir=trustrag_dir)
     ingestor = Ingestor(pipeline.store, pipeline.config.ingestion, clock=pipeline.clock)
+    llm = pipeline.generator.llm
+    before = {k: getattr(llm, k) for k in ("hits", "misses") if hasattr(llm, k)}
     tracemalloc.start()
     try:
         run: StreamRun = run_stream(
@@ -617,6 +619,7 @@ def execute_case(case: EvaluationCase, fixture: Fixture, output_root: str | Path
             output_dir=case_dir,
         )
         _, peak = tracemalloc.get_traced_memory()
+        cache = {key: getattr(llm, key) - value for key, value in before.items()}
     finally:
         tracemalloc.stop()
         pipeline.close()
@@ -653,6 +656,7 @@ def execute_case(case: EvaluationCase, fixture: Fixture, output_root: str | Path
             "attack": plan.description,
             "case_dir": str(case_dir),
             "health": run.config.get("health"),
+            "cache": cache,
             "verifier_mode": run.config.get("verifier_mode"),
             "policy": run.config.get("policy"),
         },
@@ -661,6 +665,7 @@ def execute_case(case: EvaluationCase, fixture: Fixture, output_root: str | Path
     # skip this case after a Colab disconnect.
     (case_dir / "result.json").write_text(
         json.dumps({**result.to_dict(), "_complete": True,
+                    "_stream_sha256": file_sha256(case_dir / "stream.jsonl"),
                     "_signature": (signature or {}).get("digest")}, default=str),
         encoding="utf-8")
     return result
@@ -741,6 +746,9 @@ def _load_cached_result(output_root: Path, case: EvaluationCase,
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if data.get("case") != case.to_dict() or not data.get("_complete"):
+            return None
+        if not data.get("_stream_sha256") or data["_stream_sha256"] != file_sha256(
+                path.with_name("stream.jsonl")):
             return None
         if data.get("_signature") != signature_digest:
             logger.info("resume: ignoring cached case %s (produced under a different run signature)",
