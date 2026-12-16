@@ -90,7 +90,7 @@ def iter_nela(path: str | Path) -> Iterator[Dict[str, Any]]:
                 article.setdefault("source", file.stem)
                 yield article
         return
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    connection = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
     try:
         connection.row_factory = sqlite3.Row
         for row in connection.execute("SELECT * FROM newsdata"):

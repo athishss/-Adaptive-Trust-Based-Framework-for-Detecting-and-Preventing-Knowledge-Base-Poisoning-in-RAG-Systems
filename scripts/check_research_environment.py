@@ -345,7 +345,7 @@ def ledger_status(config: Config) -> Dict[str, Any]:
                            else "parent directory is not writable"),
                 "remediation": "" if parent_writable else "choose a writable storage.root"}
     try:
-        connection = sqlite3.connect(f"file:{ledger}?mode=ro", uri=True, timeout=2.0)
+        connection = sqlite3.connect(ledger.resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0)
         try:
             connection.execute("SELECT 1").fetchone()
         finally:

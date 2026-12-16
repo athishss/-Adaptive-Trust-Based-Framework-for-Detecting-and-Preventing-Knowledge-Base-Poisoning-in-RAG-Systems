@@ -41,6 +41,15 @@ def test_nela_ingests_real_outlets_and_times(tmp_path):
         assert store.counts()["sources"] == 2                            # real outlets, not simulated ids
 
 
+def test_nela_read_only_uri_escapes_path_components(tmp_path):
+    from trace_rag.ingestion.nela import iter_nela
+
+    directory = tmp_path / "snapshot #1 %20"
+    directory.mkdir()
+    db, _ = _nela_fixture(directory)
+    assert [row["id"] for row in iter_nela(db)] == ["a1", "a2", "b1", "c1"]
+
+
 def test_nela_refuses_ambiguous_integer_labels(tmp_path):
     from trace_rag.ingestion import load_source_labels
 
