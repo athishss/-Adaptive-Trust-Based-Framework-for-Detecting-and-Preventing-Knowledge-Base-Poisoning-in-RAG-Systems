@@ -73,7 +73,8 @@ SMOKE_BASELINES = ("no_defence", "duplicate_filter", "trust_threshold",
 
 # Baselines that run a *published* method's own code and therefore need an
 # external checkout.  Not in the default matrix.
-OPT_IN_BASELINES = ("trustrag_official", "RAGLedger_v2")
+OPT_IN_BASELINES = ("trustrag_official", "RAGLedger_v2",
+                    "ragdefender_single_hop", "ragdefender_multi_hop")
 ALL_BASELINES = SMOKE_BASELINES + OPT_IN_BASELINES
 
 
@@ -542,6 +543,15 @@ def build_pipeline(config_path: Optional[str | Path], root: str | Path,
             pipeline.policy = build_baseline_policy(
                 "perplexity", perplexity_model=model, perplexity_threshold=threshold,
             )
+        return pipeline
+
+    if baseline in ("ragdefender_single_hop", "ragdefender_multi_hop"):
+        from ..baselines.ragdefender import RAGDefenderPolicy
+        try:
+            pipeline.policy = RAGDefenderPolicy(baseline.removeprefix("ragdefender_"))
+        except Exception:
+            pipeline.close()
+            raise
         return pipeline
 
     if baseline == "trustrag_official":

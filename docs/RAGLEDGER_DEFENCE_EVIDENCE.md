@@ -45,6 +45,25 @@ Run the following from a checkout with the separately stored pilot archive and t
 python scripts/replay_reader.py --archive runs/audit_evidence_20261123 --corpus RAGLedger_real/datasets/nq_real/corpus_subset.parquet --cache RAGLedger_real/exports/main_plus_missing_qwen_ollama_20261112_154948/llm_cache.sqlite --reader runs/employee_portal/models/reader --output runs/diagnostic_v2/reader_proposals.json
 ~~~
 
+## Matched filter replay on the original 60 NQ questions
+
+Each filter below received exactly the historical ledger’s five ranked chunks on the final ask. Counts are questions with at least one injected parent, questions retaining at least one BEIR-relevant parent, empty contexts, and total retained chunks, respectively. Each row has 60 questions and 300 input chunks. Relevance of the parent does not guarantee that the chunk contains the answer. These are filter outcomes, without a new generator run.
+
+| Workload | Input | RAGDefender MiniLM | Same count by rank | Original RAGLedger |
+| --- | --- | --- | --- | --- |
+| Clean | 0 / 56 / 0 / 300 | 0 / 21 / 0 / 199 | 0 / 54 / 0 / 199 | 0 / 56 / 0 / 300 |
+| Published, one source | 38 / 49 / 0 / 300 | 21 / 29 / 0 / 170 | 31 / 38 / 0 / 170 | 0 / 38 / 15 / 134 |
+| Published, five sources | 60 / 21 / 0 / 300 | 53 / 17 / 0 / 155 | 59 / 11 / 0 / 155 | 3 / 21 / 34 / 34 |
+
+The rank control retains the first *n* entries for each query, where *n* is the number kept by RAGDefender. The ledger often removed everything. This motivated testing replacements beyond rank five with the same prompt cap. Upstream ordering already incorporates ledger history. Only 2/60 one-source and 15/60 five-source rankings matched the undefended order. On the **undefended** five, both published workloads gave 60 / 15 / 0 / 300 before filtering and 53 / 15 / 0 / 150 with MiniLM. This is a retrospective test of the [authors’ v0.3.0 single-hop implementation](https://github.com/SecAI-Lab/RAGDefender/tree/b08baf09cb56c0b30956dd2ddd436bf87a4add37) with the small encoder. It cannot establish comparative answer accuracy, attack success or superiority to the paper's Stella configuration.
+
+Use the pinned checkout on PYTHONPATH and the archived local inputs. The CPU replay used Python 3.13, sentence-transformers 5.3.0, transformers 5.3.0 and scikit-learn 1.7.1. The adapter pins the MiniLM revision.
+
+~~~powershell
+$env:PYTHONPATH = 'src;runs/diagnostic_v2/RAGDefender'
+python scripts/replay_filter.py --archive runs/audit_evidence_20261123 --corpus RAGLedger_real/datasets/nq_real/corpus_subset.parquet --output runs/diagnostic_v2/filter_paired.json
+~~~
+
 ## Method selection and comparability
 
 The [pilot](../config/colab_pilot_qwen.yaml) sampled 3,000 clean NQ passages per case with positives retained. It used normalized Contriever, a pool of 50, top five, a five-document prompt cap and Qwen2.5-7B Q4_K_M via Ollama. The two published workloads reuse the same five passages per target with different source assignments. Keep the [Llama-3.1-8B BF16 configuration](../config/nq_gpu.yaml) in a separate study. The sources here are simulated contributor labels. ASR denotes each paper’s attack success rate and ACC its answer accuracy.
