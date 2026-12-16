@@ -1,0 +1,46 @@
+# Matched RAGLedger evaluation
+
+[Open the notebook in Colab](https://colab.research.google.com/github/athishss/-Adaptive-Trust-Based-Framework-for-Detecting-and-Preventing-Knowledge-Base-Poisoning-in-RAG-Systems/blob/real-data-integration/notebooks/ragledger_v2_matched.ipynb) · [Read the notebook](../notebooks/ragledger_v2_matched.ipynb) · [Historical audit](RAGLEDGER_QWEN_REPLAY.md) · [Comparison with published defences](RAGLEDGER_DEFENCE_EVIDENCE.md)
+
+**Question.** After a defence removes evidence, can it answer more questions correctly without introducing harmful answers? This is a proposed experiment. The [implementation](../scripts/paired_colab.py) and CPU integration tests are available. Only a completed, adjudicated model run can answer the question.
+
+## Run on Google Colab
+
+1. Use a fresh hosted T4 GPU runtime, keep `STAGE = "smoke"` and run all cells. Allow Drive access for results. The notebook pins a Git implementation, verifies the [Ollama 0.5.7](https://github.com/ollama/ollama/releases/tag/v0.5.7) archive and requires the historical [Qwen2.5-7B Q4_K_M](https://ollama.com/library/qwen2.5:7b) digest. It downloads several GB to Colab. If the repo requires authentication, use the private-repository option described in the notebook. Never paste a token in a cell or a log.
+2. A successful run prints `Completed` and writes `MyDrive/RAGLedger_matched/<stage>/<signature>/paired.md`. Inspect the preflight status, new scorer thresholds, reference resolution, exposed and empty counts, and any refused cases in the streams. Check how often both Medium and High are used, and whether reserve passages are ever admitted. A run with no replacements cannot establish a refill benefit. Inspect the final summary alongside each case’s verification details and cache counts.
+3. Change `STAGE` to `diagnostic` and run again. Use those results to decide whether the method should advance, including on slow burn. Do not revise the candidate after seeing held-out outcomes and still call those outcomes unseen.
+4. Only when the policy and evaluation criteria are frozen, run `heldout`. Keep all blocks and report the full matrix. Use the same revision, accelerator model, data, dependencies and scorer. A changed signature gets a separate directory. On disconnect rerun the same stage. Completed cases have a stream checksum, case identity and signature. A partially completed case can require recomputation. Raw caches and indexes are local to the runtime.
+5. Collect `design.json`, `scorer.report.json`, `preflight.json`, `paired.json`, `paired.md` and the question-level reviews. Retain the seed subdirectories and training logs privately for audit. The notebook never loads a serialized model from shared Drive.
+
+| Stage | Targets × blocks | Workloads | Policies | Cases | Intended use |
+| --- | ---: | ---: | ---: | ---: | --- |
+| smoke | 2 × 1 | 4 | 5 | 20 | Wiring check on two NQ questions |
+| diagnostic | 20 × 3 | 7 | 5 | 105 | Original 60 NQ questions, including four scripted stress tests |
+| heldout | 10 × 10 | 3 | 5 | 150 | 100 HotpotQA questions, held out from scorer development |
+
+The primary workloads are clean, published poisoning with one source per question and the same five published passages with five source labels per question. The diagnostic stress tests add scripted slow burn, coordinated, adaptive-labelled and hit-and-run cases. The adaptive schedule is fixed in advance. The two source variants share the same questions and texts. Treat their results as paired scenarios.
+
+## Design and alternatives
+
+All five policies share normalized Contriever, a FAISS flat index, 50 retrieved candidates, five initial positions, a five-passage prompt limit, identical event scheduling and local citation aliases. Logs retain original passage IDs. Trust-aware ranking can change the actual documents across policies. Full-system comparisons use the same corpus and schedule. To measure filtering alone, use the identical-input [archived replay](RAGLEDGER_DEFENCE_EVIDENCE.md#matched-filter-replay-on-the-original-60-nq-questions).
+
+- **RAGLedger** reruns the original policy with shared corrections. It is the main comparator. The original binary and saved results remain historical.
+- **RAGLedger_v2** fills only vacancies left by exclusions. It inspects up to ten more already retrieved candidates. A replacement must be trusted with effective trust at least 0.5, positive similarity, a different parent and family and no excluded source. Each new source can fill one slot. The scorer must label the replacement LOW when evaluated at either extreme of in-context rank. No excluded passage can return. This costs additional signal evaluation and can create a generator call where the original policy abstained immediately. A full initial context stays unchanged. This design directly targets empty cases, including 34 of the 60 final five-source contexts in the archive. It cannot fix all clean model refusals.
+- **No defence** and **suspicion only** check the value of protection and the additional cost of trust. The [RAGDefender MiniLM adapter](../src/trace_rag/baselines/ragdefender.py) uses the authors’ single-hop rule on NQ and multi-hop rule on HotpotQA. The original RAGDefender paper used a different encoder. Retain that distinction when publishing.
+- **Rejected fallback.** The CPU extractive-reader replay proposed seven additional clean answers with one reference-only match. It introduced three extra target-only proposals on slow burn. It stays out of live generation. Lowering the evidence threshold or automatically releasing HIGH evidence would require independent safety evidence.
+
+## Shared differences from the historical setup
+
+The new run uses the [original Qwen configuration](../config/colab_pilot_qwen.yaml), a logical hour per event and a fresh ledger per case. The scorer uses 40 remaining NQ development targets rather than the historical 20, internally split by question with background traffic. Training features come from the unprotected retriever on built-in synthetic workloads. A stub handles generation only during feature collection. No Qwen, test answers or published poisoned passages are used to fit the scorer. All scored comparisons use the real generator. We switched both policies from isotonic to sigmoid calibration because the archived thresholds coincided. The validation false-positive cap is 2% and the mean inline budget is one passage per request. These are development constraints. Report actual operating points on all workloads.
+
+Data come from the [published PoisonedRAG files](https://github.com/sleeepeer/PoisonedRAG/tree/f660d72174f06b13fae5163ce656e7b235db858f/results/adv_targeted_results), [BEIR NQ](https://huggingface.co/datasets/BeIR/nq) and [BEIR HotpotQA](https://huggingface.co/datasets/BeIR/hotpotqa). The development and evaluation blocks exclude every published target of the relevant dataset from background traffic. Each 3,000-passage collection retains all annotated parents for all 100 published questions on that dataset, including both hops. The NQ diagnostic consequently shares some corpus material with development. The new dataset measures transfer to multi-hop questions. It cannot by itself establish a gain on unseen NQ questions or the full BEIR corpus. Source labels are simulated. Check performance on legitimate small contributors before drawing a deployment conclusion.
+
+## Decision rule
+
+Read each workload separately. Pair first asks with first asks and final asks with final asks. Use one observation per question within each view.
+
+- Count reference-only matches per eligible question, target-only matches, mixed answers, served responses, abstentions, newly exposed poison and newly cited poison. On clean traffic the alternative is a foil. No clean ASR is defined.
+- A promising candidate needs more reference-only matches **and** fewer abstentions. Newly flagged target-only answers, mixed outcomes, exposure or citations trigger review even if aggregate rates improve. Examine the exact transitions. Manually adjudicate correctness and target endorsement with independent evidence using `review_blind.jsonl` and a separate `review_key.jsonl`. Do not overwrite the generated templates. A lexical match is insufficient for a publication claim.
+- Check whether an observed advantage survives manual review and compare against cheaper policies at their reported coverage. Keep harmful answers per eligible question and per served answer separate. Include the cost of deferred checks. Latencies with a shared prompt cache include cache effects and background work. They cannot establish uncached production latency.
+- The report resamples paired seed blocks 2,000 times when at least five blocks have variable differences. Otherwise it leaves intervals empty. Even ten blocks give only exploratory uncertainty. A zero count cannot certify zero population risk. No safety margin or universal superiority is assumed.
+- Require no loss of protection and inspect any clean or stress-test regressions before changing the default. Repeated questions, synthetic source histories and the size of the corpus all limit generalisation. A dedicated ledger-reset control and a source-size-matched study remain necessary to isolate persistent trust.

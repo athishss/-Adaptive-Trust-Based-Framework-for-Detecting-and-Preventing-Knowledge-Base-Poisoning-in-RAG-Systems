@@ -1,5 +1,10 @@
 # RAGLedger
 
+**For the matched study**, start with the [Colab run guide](docs/RAGLEDGER_MATCHED_RUN.md).
+The [archived Qwen audit](docs/RAGLEDGER_QWEN_REPLAY.md) separates historical and
+corrected scores. The [comparison notes](docs/RAGLEDGER_DEFENCE_EVIDENCE.md)
+explain which external results can be compared. The refill candidate is opt-in.
+
 **Adaptive trust-based framework for detecting and preventing knowledge-base
 poisoning in retrieval-augmented generation (RAG) systems.**
 

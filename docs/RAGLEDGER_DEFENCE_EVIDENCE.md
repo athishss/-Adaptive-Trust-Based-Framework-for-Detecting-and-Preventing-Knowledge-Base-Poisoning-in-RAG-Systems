@@ -2,7 +2,7 @@
 
 16 December 2026 · Targeted primary-source review and read-only replay of the archived pilot
 
-**Compare suspicion-only and the authors’ RAGDefender filter on identical inputs.** Both test whether the ledger earns its additional verification cost. Give every policy the same answer log. Compare persistent memory against a reset ledger. To evaluate retrospective review, compare with a simple lookup after a known correction. The published results below come from other evaluation protocols. No external defence or model was run for this note.
+**Compare suspicion-only and the authors’ RAGDefender filter on identical inputs.** Both test whether the ledger earns its additional verification cost. Give every policy the same answer log. Compare persistent memory against a reset ledger. To evaluate retrospective review, compare with a simple lookup after a known correction. The CPU reader and filter replays below are separate from the quoted paper results. See the [historical scoring audit](RAGLEDGER_QWEN_REPLAY.md) and [new study design](RAGLEDGER_MATCHED_RUN.md).
 
 ## What replaced an automated attack success?
 
