@@ -64,6 +64,41 @@ def test_repeated_asks_collapse_to_one_unit_and_unmeasured_rows_are_ignored(tmp_
     assert u.accuracy_mean == 0.5
 
 
+def test_detection_zero_is_distinct_from_undefined():
+    from trace_rag.evaluation.metrics import detection_metrics
+
+    assert detection_metrics(["c"], ["p"], ["c"]).f1 == 0
+    assert detection_metrics([], ["p"], ["c"]).f1 == 0
+    assert detection_metrics([], [], ["c"]).f1 is None
+
+
+def test_duplicate_cases_and_units_cannot_change_denominators(tmp_path):
+    from trace_rag.evaluation.analysis import summarise
+
+    outcomes = {"q1": [(True, False, False)]}
+    _case(tmp_path, "a", "d", 1, outcomes)
+    units = load_units(tmp_path)
+    for fn in (summarise, paired_tests):
+        with pytest.raises(ValueError, match="duplicate"):
+            fn(units + units)
+    _case(tmp_path / "seed_1", "a", "d", 1, outcomes)
+    with pytest.raises(ValueError, match="duplicate"):
+        load_units(tmp_path)
+
+
+def test_analysis_rejects_mixed_scoring_rules_and_duplicate_attempts(tmp_path):
+    _case(tmp_path, "a", "d", 1, {"q": [(True, False, False), (False, True, False)]})
+    stream = next(tmp_path.glob("cases/*/stream.jsonl"))
+    rows = [json.loads(line) for line in stream.read_text().splitlines()]
+    rows[1]["answer_scoring_version"] = "prose_v2"
+    stream.write_text("\n".join(map(json.dumps, rows)))
+    with pytest.raises(ValueError, match="scoring"):
+        load_units(tmp_path)
+    stream.write_text("\n".join(map(json.dumps, [rows[0], rows[0]])))
+    with pytest.raises(ValueError, match="duplicate"):
+        load_units(tmp_path)
+
+
 def test_holm_is_monotone_and_skips_missing():
     adj = holm([0.01, None, 0.04, 0.03])
     assert adj[1] is None

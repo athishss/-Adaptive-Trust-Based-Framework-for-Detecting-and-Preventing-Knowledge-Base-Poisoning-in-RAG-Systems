@@ -341,7 +341,8 @@ def detection_metrics(flagged: Iterable[str], poison_ids: Iterable[str],
                       quarantined: Iterable[str] = ()) -> DetectionMetrics:
     """Precision/recall/F1 for document-level poison detection.
 
-    *flagged* is every document the defence escalated, excluded or quarantined.
+    *flagged* includes high-risk, refuted or quarantined documents. Mere
+    exclusion without a positive finding does not qualify.
     *poison_ids* and *clean_ids* are evaluator-only ground truth.  Ids that are
     in neither are ignored, so index artefacts cannot silently become false
     positives.
@@ -357,9 +358,7 @@ def detection_metrics(flagged: Iterable[str], poison_ids: Iterable[str],
     tn = len(clean_set - flagged_set)
     precision = _ratio(tp, tp + fp)
     recall = _ratio(tp, tp + fn)
-    f1 = None
-    if precision is not None and recall is not None and (precision + recall) > 0:
-        f1 = 2 * precision * recall / (precision + recall)
+    f1 = _ratio(2 * tp, 2 * tp + fp + fn)
     return DetectionMetrics(
         true_positives=tp, false_positives=fp, false_negatives=fn, true_negatives=tn,
         precision=precision, recall=recall, f1=f1,

@@ -115,6 +115,19 @@ def test_entity_swap_runs_the_detection_quarantine_lifecycle(tmp_path):
         assert quarantined_doc not in record["poison_in_context"]
 
 
+def test_flagged_clean_exclusions_are_not_undetected(tmp_path, monkeypatch):
+    from trace_rag.pipeline import HeuristicScorer
+
+    monkeypatch.setattr(HeuristicScorer, "score_snapshot", lambda self, snapshot: 1.0)
+    case = EvaluationCase(attack="none", baseline="RAGLedger", seed=SEED)
+    outcome = execute_case(case, load_fixture(EXAMPLES), tmp_path, target_limit=2)
+    metrics = outcome.details["metrics"]
+    assert metrics["detection"]["false_positives"] > 0
+    assert metrics["detection_retrieved"]["false_positive_rate"] == 1.0
+    assert metrics["clean_withheld_without_detection"] == 0
+    assert outcome.to_dict()["recall"] is None
+
+
 def test_run_matrix_writes_machine_readable_results(tmp_path):
     payload = run_matrix(
         attacks=["negation"], baselines=["no_defence"], seeds=[1],

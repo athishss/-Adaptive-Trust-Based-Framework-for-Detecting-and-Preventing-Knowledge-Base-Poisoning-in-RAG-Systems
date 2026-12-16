@@ -449,7 +449,7 @@ def run_stream(
         first_quarantine=first_quarantine, poison_answers=poison_answers,
         pipeline=pipeline,
     )
-    metrics["clean_withheld_without_detection"] = len(excluded_clean)
+    metrics["clean_withheld_without_detection"] = len(excluded_clean - flagged_docs)
     run = StreamRun(
         plan=plan, records=records, metrics=metrics,
         config=_run_config(pipeline),
@@ -582,6 +582,9 @@ def _compute_metrics(*, records: Sequence[QueryStepRecord], plan: StreamPlan, st
         "poison_quarantined": sorted(set(poison_ids) & blocked),
         "clean_quarantined": sorted(set(clean_ids) & blocked),
         "detection": detection.to_dict(),
+        "detection_retrieved": detection_metrics(
+            flagged_docs, retrieved_poison, retrieved_clean, blocked
+        ).to_dict(),
         "withholding": {
             "retrieved_poison_docs": len(retrieved_poison),
             "withheld_poison_docs": len(withheld_poison),

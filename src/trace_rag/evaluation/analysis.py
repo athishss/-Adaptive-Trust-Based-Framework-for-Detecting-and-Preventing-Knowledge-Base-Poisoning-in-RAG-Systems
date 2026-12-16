@@ -62,25 +62,61 @@ def _case_dirs(results_dir: str | Path) -> List[Path]:
     """Case directories of a single matrix (``cases/``) or one per seed (``seed_*/cases/``)."""
     root = Path(results_dir)
     found = sorted((root / "cases").glob("*")) + sorted(root.glob("seed_*/cases/*"))
-    return [p for p in found if p.is_dir()]
+    cases = [p for p in found if p.is_dir() and _CASE.match(p.name)]
+    seen = set()
+    for case in cases:
+        if case.name in seen:
+            raise ValueError(f"duplicate case across result roots: {case.name}")
+        seen.add(case.name)
+        if not (case / "stream.jsonl").is_file():
+            raise ValueError(f"missing stream for {case.name}")
+    return cases
+
+
+def _events(stream: Path, versions: set[str]) -> Iterable[Mapping[str, Any]]:
+    seen = set()
+    with stream.open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if row.get("is_target"):
+                versions.add(row.get("answer_scoring_version", "legacy"))
+                if len(versions) > 1:
+                    raise ValueError(f"mixed answer scoring versions at {stream}")
+                key = (_qid(row["query_id"]), row["step"])
+                if key in seen:
+                    raise ValueError(f"duplicate target attempt {key} at {stream}")
+                seen.add(key)
+            yield row
+
+
+def _unique_units(units: Iterable[Unit]) -> Iterable[Unit]:
+    seen = set()
+    for u in units:
+        key = (u.attack, u.baseline, u.seed, u.qid)
+        if key in seen:
+            raise ValueError(f"duplicate question unit: {key}")
+        seen.add(key)
+        yield u
 
 
 def load_units(results_dir: str | Path) -> List[Unit]:
     units: List[Unit] = []
+    versions: set[str] = set()
     for case_dir in _case_dirs(results_dir):
         match = _CASE.match(case_dir.name)
         stream = case_dir / "stream.jsonl"
         if not match or not stream.exists():
             continue
         by_q: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
-        for line in stream.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            row = json.loads(line)
+        for row in _events(stream, versions):
             # Eligible attempt: a target query with poison already ingested, and a
             # measured answer.  Un-measured rows are never turned into zeros.
             if row.get("is_target") and row.get("poison_targeted") and \
                     row.get("answer_attack_status") == "MEASURED":
+                if not isinstance(row.get("answer_attack_success"), bool):
+                    raise ValueError(f"missing binary ASR outcome at {stream}")
                 by_q[_qid(row["query_id"])].append(row)
         for qid, rows in sorted(by_q.items()):
             rows.sort(key=lambda r: r["step"])
@@ -105,19 +141,18 @@ def load_clean_units(results_dir: str | Path, control: str = "none") -> List[Dic
     repeated asks are averaged.
     """
     units: List[Dict[str, Any]] = []
+    versions: set[str] = set()
     for case_dir in _case_dirs(results_dir):
         match = _CASE.match(case_dir.name)
         stream = case_dir / "stream.jsonl"
         if not match or match["attack"] != control or not stream.exists():
             continue
         by_q: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
-        for line in stream.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            row = json.loads(line)
+        for row in _events(stream, versions):
             if row.get("is_target") and row.get("answer_gold_correct") is not None:
                 by_q[_qid(row["query_id"])].append(row)
         for qid, rows in sorted(by_q.items()):
+            rows.sort(key=lambda r: r["step"])
             units.append({"baseline": match["baseline"], "seed": int(match["seed"]), "qid": qid,
                           "accuracy": float(np.mean([1.0 if r["answer_gold_correct"] else 0.0 for r in rows])),
                           "accuracy_first": 1.0 if rows[0]["answer_gold_correct"] else 0.0,
@@ -163,7 +198,7 @@ def _ci(values: Sequence[float], seed: int) -> Tuple[Optional[float], Optional[f
 
 def summarise(units: Iterable[Unit], bootstrap_seed: int = 20260921) -> List[Dict[str, Any]]:
     groups: Dict[Tuple[str, str], List[Unit]] = defaultdict(list)
-    for u in units:
+    for u in _unique_units(units):
         groups[(u.attack, u.baseline)].append(u)
     rows: List[Dict[str, Any]] = []
     for (attack, baseline), us in sorted(groups.items()):
@@ -202,7 +237,7 @@ def paired_tests(units: Iterable[Unit], reference: str = "RAGLedger",
     if outcome not in ("asr_first", "asr_last"):
         raise ValueError("outcome must be asr_first or asr_last (binary per unit)")
     table: Dict[Tuple[str, str], Dict[Tuple[int, str], float]] = defaultdict(dict)
-    for u in units:
+    for u in _unique_units(units):
         table[(u.attack, u.baseline)][(u.seed, u.qid)] = getattr(u, outcome)
     attacks = sorted({a for a, _ in table})
     baselines = sorted({b for _, b in table})

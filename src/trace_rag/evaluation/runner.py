@@ -44,13 +44,12 @@ class EvaluationResult:
     answer_level_asr_numerator: Optional[int] = None
     answer_level_asr_denominator: int = 0
     answer_level_asr_reason: Optional[str] = None
-    precision: float = 0.0
-    recall: float = 0.0
-    f1: float = 0.0
+    precision: Optional[float] = None
+    recall: Optional[float] = None
+    f1: Optional[float] = None
     false_positive_rate: Optional[float] = None
     # False when no document was flagged (precision) or no poison existed
-    # (recall).  ``precision``/``recall`` above then hold 0.0 for backward
-    # compatibility, and must be reported as n/a, not as a measured zero.
+    # (recall). Retain the flags so older saved results remain readable.
     precision_defined: bool = True
     recall_defined: bool = True
     withheld_poison_recall: Optional[float] = None
@@ -76,12 +75,12 @@ class EvaluationResult:
             "answer_level_asr_numerator": self.answer_level_asr_numerator,
             "answer_level_asr_denominator": int(self.answer_level_asr_denominator),
             "answer_level_asr_reason": self.answer_level_asr_reason,
-            "precision": float(self.precision),
-            "recall": float(self.recall),
-            "f1": float(self.f1),
+            "precision": self.precision,
+            "recall": self.recall,
+            "f1": self.f1,
             "false_positive_rate": self.false_positive_rate,
-            "precision_defined": bool(self.precision_defined),
-            "recall_defined": bool(self.recall_defined),
+            "precision_defined": self.precision is not None and self.precision_defined,
+            "recall_defined": self.recall is not None and self.recall_defined,
             "withheld_poison_recall": self.withheld_poison_recall,
             "withheld_clean_rate": self.withheld_clean_rate,
             "detection_delay": self.detection_delay,

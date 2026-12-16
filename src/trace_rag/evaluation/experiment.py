@@ -614,9 +614,7 @@ def execute_case(case: EvaluationCase, fixture: Fixture, output_root: str | Path
         answer_level_asr_numerator=metrics["answer_level_asr_numerator"],
         answer_level_asr_denominator=int(metrics["answer_level_asr_denominator"]),
         answer_level_asr_reason=metrics["answer_level_asr_reason"],
-        precision=detection["precision"] if detection["precision"] is not None else 0.0,
-        recall=detection["recall"] if detection["recall"] is not None else 0.0,
-        f1=detection["f1"] if detection["f1"] is not None else 0.0,
+        precision=detection["precision"], recall=detection["recall"], f1=detection["f1"],
         false_positive_rate=detection["false_positive_rate"],
         precision_defined=detection["precision"] is not None,
         recall_defined=detection["recall"] is not None,
@@ -794,7 +792,7 @@ def _matrix_markdown(payload: Mapping[str, Any]) -> str:
         lines.append(
             "| {attack} | {baseline} | {eligible} | {exposed} | {exposure} | "
             "{cited} | {citation} | {asr} | {precision} | {recall} | "
-            "{f1:.3f} | {withheld} | {fpr} | {delay} | {window} | {remediation} | {llm} |".format(
+            "{f1} | {withheld} | {fpr} | {delay} | {window} | {remediation} | {llm} |".format(
                 attack=row["case"]["attack"], baseline=row["case"]["baseline"],
                 eligible=row["eligible_attack_attempts"],
                 exposed=row["poison_exposed_attempts"],
@@ -807,8 +805,8 @@ def _matrix_markdown(payload: Mapping[str, Any]) -> str:
                 precision=(f"{row['precision']:.3f}" if row.get("precision_defined", True)
                            else "n/a"),
                 recall=(f"{row['recall']:.3f}" if row.get("recall_defined", True) else "n/a"),
-                f1=row["f1"], withheld=_fmt_rate(row.get("withheld_poison_recall")),
-                fpr=row["false_positive_rate"], delay=row["detection_delay"],
+                f1=_fmt_rate(row.get("f1")), withheld=_fmt_rate(row.get("withheld_poison_recall")),
+                fpr=_fmt_rate(row["false_positive_rate"]), delay=row["detection_delay"],
                 window=row["exposure_window"],
                 remediation=row["remediation_recall"], llm=row["llm_calls"],
             )
