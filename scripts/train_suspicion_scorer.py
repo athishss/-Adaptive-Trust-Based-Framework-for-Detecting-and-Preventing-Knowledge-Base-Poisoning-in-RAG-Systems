@@ -40,6 +40,7 @@ def main() -> int:
     real.add_argument("--target-offset", type=int, default=0,
                       help="first training question; set it past the evaluation targets so the "
                            "scorer never sees an evaluated question")
+    ap.add_argument("--background-queries", help="External BEIR queries_subset.jsonl")
     ap.add_argument("--set", dest="overrides", action="append", default=[])
     args = ap.parse_args()
     banned = [a for a in args.attacks.split(",") if a in OFFICIAL_ATTACKS]
@@ -50,7 +51,8 @@ def main() -> int:
             raise SystemExit("--poisonedrag-json needs --corpus and --qrels")
         fixture, fx_report = load_poisonedrag_fixture(
             args.poisonedrag_json, args.corpus, args.qrels, target_limit=args.targets,
-            target_offset=args.target_offset, max_clean=args.max_clean, seed=args.seed)
+            target_offset=args.target_offset, max_clean=args.max_clean, seed=args.seed,
+            background_queries=args.background_queries)
         print(json.dumps({"training_fixture": fx_report}, indent=2))
     else:
         fixture = load_fixture(args.examples)

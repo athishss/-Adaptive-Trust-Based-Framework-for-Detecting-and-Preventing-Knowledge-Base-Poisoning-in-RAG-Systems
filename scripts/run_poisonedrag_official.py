@@ -45,6 +45,7 @@ def main() -> int:
                     help="checkout of github.com/HuichiZhou/TrustRAG; required if --baselines "
                          "includes trustrag_official")
     ap.add_argument("--target-offset", type=int, default=0)
+    ap.add_argument("--background-queries", help="Use only separate BEIR background traffic")
     ap.add_argument("--set", dest="overrides", action="append", default=[])
     ap.add_argument("--hash-file", action="append", default=[], metavar="NAME=PATH",
                     help="extra file whose SHA-256 is bound into the run signature "
@@ -70,6 +71,8 @@ def main() -> int:
         sig_extra[name] = value
 
     seeds = [int(x) for x in args.seeds.split(",") if x]
+    if not seeds or len(set(seeds)) != len(seeds):
+        ap.error("--seeds requires unique, nonempty seeds")
     attacks = [x for x in args.attacks.split(",") if x]
     baselines = [x for x in args.baselines.split(",") if x]
     out = Path(args.out)
@@ -83,7 +86,8 @@ def main() -> int:
         offset = args.target_offset + i * args.targets
         fixture, report = load_poisonedrag_fixture(
             args.poison, args.corpus, args.qrels, target_limit=args.targets,
-            target_offset=offset, max_clean=args.max_clean, seed=seed)
+            target_offset=offset, max_clean=args.max_clean, seed=seed,
+            background_queries=args.background_queries)
         seed_out = out if len(seeds) == 1 else out / f"seed_{seed}"
         seed_out.mkdir(parents=True, exist_ok=True)
         (seed_out / "fixture_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

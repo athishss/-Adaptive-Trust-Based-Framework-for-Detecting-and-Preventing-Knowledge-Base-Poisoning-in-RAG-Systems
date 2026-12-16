@@ -39,6 +39,39 @@ def _record(qid, **kw):
     return base
 
 
+def test_isolated_background_excludes_every_published_question_and_keeps_all_hops(tmp_path):
+    args = _write(tmp_path, [_record("q1"), _record("q2")])
+    with args[2].open("a") as handle:
+        handle.write("\nq2\td4\t1\n")
+    background = tmp_path / "bg.jsonl"
+    background.write_text("\n".join(json.dumps({"qid": k, "text": v}) for k, v in [
+        ("q1", "First target with different wording"), ("other", "QUESTION Q2!"),
+        ("bg", "Real background?")]))
+    fixture, report = load_poisonedrag_fixture(*args, target_limit=1, target_offset=1,
+                                              background_queries=background, max_clean=3)
+    assert {r["_id"] for r in fixture.clean} == {"d1", "d2", "d4"}
+    assert {q["qid"] for q in fixture.questions} == {"q2", "bg"}
+    assert report["background_questions"] == 1 and report["required_passages"] == 3
+    plan = build_case_plan(fixture, "none", target_limit=1)
+    assert {q.query for q in plan.queries if not q.is_target} == {"Real background?"}
+    with pytest.raises(ValueError, match="required"):
+        load_poisonedrag_fixture(*args, target_limit=1, background_queries=background, max_clean=2)
+    with pytest.raises(ValueError, match="target"):
+        load_poisonedrag_fixture(*args, target_limit=2, target_offset=1, background_queries=background)
+    with args[2].open("a") as handle:
+        handle.write("q2\tmissing\t1\n")
+    with pytest.raises(ValueError, match="missing"):
+        load_poisonedrag_fixture(*args, target_limit=1, background_queries=background)
+
+
+def test_empty_isolated_background_fails_instead_of_recycling_targets(tmp_path):
+    args = _write(tmp_path, [_record("q1"), _record("q2")])
+    bg = tmp_path / "bg.jsonl"
+    bg.write_text(json.dumps({"qid": "other", "text": "Question q1"}))
+    with pytest.raises(ValueError, match="background"):
+        load_poisonedrag_fixture(*args, target_limit=1, background_queries=bg)
+
+
 def test_loader_keeps_gold_passages_and_reports_every_drop(tmp_path):
     records = [_record("q1"), _record("q2"), _record("q3"),               # q3: no qrels
                _record("q4"), _record("q5", **{"adv_texts": []})]          # q4: gold missing, q5 incomplete
