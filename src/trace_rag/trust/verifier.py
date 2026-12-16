@@ -40,7 +40,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from ..contracts import RetrievedDocument, VerificationOutcome, VerificationResult
 from ..generation.llm import StubLLM
 from ..generation.prompts import build_answer_prompt, build_single_doc_prompt
-from ..utils.textnorm import tokenise
+from ..utils.textnorm import sentences, tokenise
 from ..utils.timing import Stopwatch
 from ..utils.logging import get_logger
 
@@ -140,6 +140,36 @@ def _shares_name(a: Sequence[frozenset], b: Sequence[frozenset]) -> bool:
     return any(left == right for left in a for right in b)
 
 
+_NUMBER = re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*(?:%)?(?!\w)")
+
+
+def _missing_numbers(query: str, claim: str, evidence: str) -> bool:
+    # Incidental dates need not be repeated by a witness for "Who designed ...?".
+    numeric_question = re.search(
+        r"\b(?:how (?:many|much|long|old|high|tall|far|deep|wide)|when|"
+        r"length|height|amount|distance|year|date|price|number|count|score)\b", query, re.I)
+    return bool(numeric_question and
+                not set(_NUMBER.findall(claim)).issubset(_NUMBER.findall(evidence)))
+
+
+def _numeric_conflict(claim: str, evidence: str) -> bool:
+    """Narrow lexical contradiction: same sentence apart from one integer.
+
+    Different phrasing, multiple quantities and different units are unresolved.
+    A missing number on its own is never a reason to penalise a document.
+    """
+    values = _NUMBER.findall(claim)
+    if len(values) != 1 or not values[0].isdigit() or len(tokenise(claim)) < 4:
+        return False
+    pattern = _NUMBER.sub("<value>", claim.casefold().strip().rstrip("."))
+    for sentence in sentences(evidence):
+        other = _NUMBER.findall(sentence)
+        if len(other) == 1 and other[0].isdigit() and int(values[0]) != int(other[0]):
+            if _NUMBER.sub("<value>", sentence.casefold().strip().rstrip(".")) == pattern:
+                return True
+    return False
+
+
 class NLIScorer:
     """NLI-based comparison using cross-encoder/nli-deberta-v3-base.
 
@@ -187,7 +217,7 @@ class NLIScorer:
                 max_length=512,
             )
             # Try a quick inference to confirm it works
-            self._pipeline("Test premise. [SEP] Test hypothesis.")
+            self._pipeline({"text": "Test premise.", "text_pair": "Test hypothesis."})
             self._available = True
             logger.info("NLI scorer loaded: %s%s", self.model_name,
                         f" @ {self.revision}" if self.revision else "")
@@ -205,8 +235,8 @@ class NLIScorer:
         """
         if not self.available or self._pipeline is None:
             return "neutral", 0.0
-        # Cross-encoder expects "premise [SEP] hypothesis" or handles it internally
-        result = self._pipeline(f"{premise} [SEP] {hypothesis}")
+        # Let the model tokenizer insert pair separators and segment IDs.
+        result = self._pipeline({"text": premise, "text_pair": hypothesis})
         if isinstance(result, list):
             result = result[0]
         label = result.get("label", "neutral").lower()
@@ -522,7 +552,6 @@ class CorroborationVerifier:
         ``query`` is retained in the signature for callers and tests but is
         deliberately no longer used in the comparison.
         """
-        del query  # kept for signature stability; see the docstring above
 
         # First check: is the claim substantive at all?
         if not target_claim or _ABSTAIN_MARKER.lower() in target_claim.lower():
@@ -546,6 +575,8 @@ class CorroborationVerifier:
         # own topic is exactly what the rest of the pool also talks about.
         coverage = 0.0
         for p in other_passages:
+            if _missing_numbers(query, target_claim, p.text):
+                continue
             p_content = set(tokenise(p.text)) - _STOP_WORDS
             if not p_content:
                 continue
@@ -678,9 +709,11 @@ class CorroborationVerifier:
                 # Loud, not silent: losing the Sybil cap changes what the
                 # numbers mean, so it must be visible in the logs.
                 logger.warning("source influence lookup failed for %s; "
-                               "counting this source at full weight",
+                               "excluding this witness",
                                doc.source_id, exc_info=True)
-                factor = 1.0
+                factor = 0.0
+            if not math.isfinite(factor):
+                return 0.0
             weight *= max(0.0, min(1.0, factor))
         return max(0.0, min(1.0, weight))
 
@@ -811,7 +844,13 @@ class CorroborationVerifier:
             trust = self._source_weight(doc, source_influence)
             source = doc.source_id
 
-            if name_supported or answer_coverage >= self.support_threshold:
+            if _missing_numbers(query, target_claim, doc.text):
+                if (_numeric_conflict(target_claim, doc.text) and self._may_refute(target_claim, doc.text)
+                        and self._may_outrank(doc, target_source_trust) and trust > 0):
+                    best_refute_per_source[source] = max(best_refute_per_source.get(source, 0.0), trust)
+                    contributing.append(doc.doc_id)
+                continue
+            if not name_conflict and (name_supported or answer_coverage >= self.support_threshold):
                 weight = trust * max(answer_coverage, 0.5 if name_supported else 0.0)
                 best_support_per_source[source] = max(
                     best_support_per_source.get(source, 0.0), weight,

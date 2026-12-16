@@ -128,8 +128,13 @@ class TrustPolicy:
 
         for doc in documents:
             assessment = by_id.get(doc.doc_id)
-            band = assessment.band if assessment else Band.LOW
             status_before = self.ledger.get_status(doc.doc_id)
+            if assessment is None:
+                excluded.append(doc.doc_id)
+                decisions[doc.doc_id] = {"band": None, "status_before": status_before.value,
+                                         "outcome": None, "reason": "missing_assessment"}
+                continue
+            band = assessment.band
             record: Dict[str, Any] = {"band": band.value,
                                       "status_before": status_before.value,
                                       "outcome": None, "reason": None}
@@ -179,7 +184,7 @@ class TrustPolicy:
                 )
                 if quarantined:
                     newly_quarantined.append(doc.doc_id)
-                if result.outcome is VerificationOutcome.REFUTE or quarantined:
+                if result.error or result.outcome is VerificationOutcome.REFUTE or quarantined:
                     excluded.append(doc.doc_id)
                     record["reason"] = record["reason"] or "refuted"
                 elif result.outcome is VerificationOutcome.NEUTRAL and not self.use_on_neutral:

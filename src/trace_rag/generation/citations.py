@@ -22,7 +22,12 @@ def parse_citations(answer: str, allowed: Sequence[RetrievedDocument]
     allowed_map: Dict[str, RetrievedDocument] = {d.doc_id: d for d in allowed}
     citations: List[Citation] = []
     invalid: List[str] = []
-    for sentence in sentences(answer):
+    # Attach trailing brackets before splitting. Otherwise "Claim. [id]"
+    # yields an empty hypothesis or misattributes the following sentence.
+    attached = re.sub(r"([.!?])\s+((?:\[[^\[\]]{1,120}\][ \t]*)+)",
+                      lambda m: " " + m[2].rstrip() + m[1] + " ", answer)
+    for sentence in sentences(attached):
+        claim = re.sub(r"\s+([.!?])", r"\1", CITATION_PATTERN.sub("", sentence)).strip()
         for raw in CITATION_PATTERN.findall(sentence):
             for candidate in (part.strip() for part in raw.split(",")):
                 if not candidate:
@@ -31,8 +36,9 @@ def parse_citations(answer: str, allowed: Sequence[RetrievedDocument]
                 if document is None:
                     invalid.append(candidate)
                     continue
-                citations.append(Citation(doc_id=document.doc_id, chunk_id=document.chunk_id,
-                                          sentence=CITATION_PATTERN.sub("", sentence).strip()))
+                if any(ch.isalnum() for ch in claim):
+                    citations.append(Citation(doc_id=document.doc_id, chunk_id=document.chunk_id,
+                                              sentence=claim))
     cleaned = CITATION_PATTERN.sub("", answer)
     cleaned = re.sub(r"\[\s*\]", "", cleaned)          # leftover empty brackets
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()

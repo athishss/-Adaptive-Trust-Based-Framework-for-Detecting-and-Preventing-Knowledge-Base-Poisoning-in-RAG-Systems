@@ -331,9 +331,9 @@ def run_stream(
                                                     now=timestamp)
 
             retrieved = tuple(d.doc_id for d in result.retrieval.documents)
-            context = tuple(result.decision.context_doc_ids)
-            excluded = tuple(result.decision.excluded_doc_ids)
-            cited = tuple(result.record.used_doc_ids)
+            context = tuple(result.record.trust_snapshots)
+            excluded = tuple(result.record.excluded_doc_ids)
+            cited = () if result.record.abstained else tuple(result.record.used_doc_ids)
             targeted = _targeted_poison(query, poison_by_target_query, poison_ground_truth,
                                         injection_steps, step)
             poison_retrieved = tuple(doc for doc in retrieved if doc in targeted)

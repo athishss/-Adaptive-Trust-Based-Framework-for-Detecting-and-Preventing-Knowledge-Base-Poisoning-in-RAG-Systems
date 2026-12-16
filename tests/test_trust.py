@@ -39,6 +39,44 @@ def _doc(doc_id, text="some text", source_id="s", family_id="f",
                              trust=snap, metadata={"ingested_at": 1.0})
 
 
+def test_repeated_flag_does_not_create_a_distinct_fourth_document():
+    with TrustLedger(":memory:", config=TrustConfig(burst_min_docs=4)) as ledger:
+        for idx in range(3):
+            ledger.record_high_band(f"d{idx}", "s", "f", timestamp=42.)
+        ledger.record_observation("d0", "s", "f", "NEUTRAL", timestamp=43.)
+        assert not ledger._is_burst_source("s")
+        ledger.record_high_band("d3", "s", "f", timestamp=44.)
+        assert ledger._is_burst_source("s")
+
+
+def test_suspicion_alone_does_not_mature_a_source():
+    with TrustLedger(":memory:") as ledger:
+        for _ in range(5):
+            ledger.record_high_band("d0", "s", "f", timestamp=42.)
+        assert ledger.influence_factor("s", 42.) == pytest.approx(0.25)
+
+
+def test_absent_assessment_is_not_low_risk():
+    with TrustLedger(":memory:") as ledger:
+        decision = TrustPolicy(ledger).decide("q", "q1", [_doc("x")], [])
+        assert not decision.context_doc_ids
+        assert decision.excluded_doc_ids == ("x",)
+        assert decision.notes["decisions"]["x"]["reason"] == "missing_assessment"
+
+
+def test_lexical_checks_do_not_treat_different_amounts_as_support():
+    verifier = _lexical_verifier()
+    claim = "The river is 410 kilometres long."
+    other = "The river is 420 kilometres long."
+    witness = _doc("b", other, "other", "other")
+    support, refute, _, _ = verifier._corroborate_lexical("How long is the river?", claim, [witness])
+    assert support == 0 and refute > 0
+    assert verifier._check_influence("How long is the river?", _doc("a"), claim, [witness])
+    different_quantity = _doc("c", "The river is 420 metres wide.", "third", "third")
+    assert verifier._corroborate_lexical("length", claim, [different_quantity])[:2] == (0, 0)
+    assert verifier._source_weight(witness, lambda _: float("nan")) == 0
+
+
 def _warm_sources(ledger, *sources):
     """Register a historical document per source so its influence is mature."""
     for source in sources:

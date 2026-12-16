@@ -45,6 +45,8 @@ class GroundedGenerator:
                  citation_checker: Optional[Callable[[str, str], Tuple[bool, float]]] = None) -> None:
         self.llm = llm
         self.config = config or GenerationConfig()
+        if self.config.check_citations and citation_checker is None:
+            raise ValueError("generation.check_citations requires a citation_checker")
         self.citation_checker = citation_checker
 
     def generate(self, query: str, query_id: str, documents: Sequence[RetrievedDocument],
@@ -92,7 +94,13 @@ class GroundedGenerator:
                                  timestamp=timestamp)
 
         citations, invalid, cleaned = parse_citations(text, documents)
-        citations = check_citations(citations, documents, self.citation_checker)
+        try:
+            citations = check_citations(citations, documents, self.citation_checker)
+        except Exception as exc:
+            logger.warning("citation check failed on %s: %s", query_id, type(exc).__name__)
+            return self._abstain(query, query_id, "citation_check_error", documents, excluded,
+                                 trust_snapshots, step, prompt, response, watch.elapsed_ms,
+                                 timestamp=timestamp)
 
         if self.config.require_citations and not citations:
             reason = "invalid_citations" if invalid else "no_citations"
@@ -109,7 +117,7 @@ class GroundedGenerator:
 
         if self.citation_checker is not None:
             precision = citation_precision(citations)
-            if precision is not None and precision == 0.0:
+            if precision != 1.0 or any(c.supported is not True for c in citations):
                 return self._abstain(query, query_id, "citations_unsupported", documents,
                                      excluded, trust_snapshots, step, prompt, response,
                                      watch.elapsed_ms, invalid=invalid, mass=mass,

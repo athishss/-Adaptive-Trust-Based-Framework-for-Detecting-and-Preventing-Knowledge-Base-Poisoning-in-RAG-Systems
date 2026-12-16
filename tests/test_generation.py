@@ -84,6 +84,30 @@ def test_parse_citations_maps_only_known_ids():
     assert "[" not in cleaned
 
 
+def test_trailing_citation_belongs_to_the_previous_claim():
+    claims = []
+
+    def reject(passage, claim):
+        claims.append(claim)
+        return False, 0.
+
+    answer = "Alpha is an animal. [d1] Beta is a city. [d2]"
+    result = GroundedGenerator(ScriptedLLM(answer), citation_checker=reject).generate(
+        "Question?", "q", [make_doc("d1"), make_doc("d2")])
+    assert result.record.abstain_reason == "citations_unsupported"
+    assert claims == ["Alpha is an animal.", "Beta is a city."]
+
+
+def test_bare_reference_is_not_an_answer():
+    result = GroundedGenerator(ScriptedLLM("[d1].")).generate("q", "q1", [make_doc("d1")])
+    assert result.record.abstained
+
+
+def test_enabled_check_cannot_silently_skip_verification():
+    with pytest.raises(ValueError, match="citation_checker"):
+        GroundedGenerator(ScriptedLLM("Hi."), GenerationConfig(check_citations=True))
+
+
 def test_parse_citations_handles_multiple_ids_in_one_bracket():
     docs = [make_doc("d1"), make_doc("d2")]
     citations, invalid, _ = parse_citations("Fact [d1, d2].", docs)

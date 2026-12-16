@@ -356,7 +356,7 @@ class TrustLedger:
             # Burst detection runs before this document's entity is created, so
             # its prior already carries the discount, and it back-applies the
             # discount to the documents that opened the burst (plan B2/S4).
-            is_burst = self._detect_burst(source_id, ts)
+            is_burst = self._detect_burst(source_id, ts, doc_id)
 
             if outcome == "SUPPORT":
                 self._update_entity("doc", doc_id,
@@ -420,13 +420,14 @@ class TrustLedger:
         with self._lock:
             was_blocked = self._status_of(doc_id) in ("QUARANTINED", "REJECTED")
             self._register_doc(doc_id, source_id, family_id)
-            is_burst = self._detect_burst(source_id, ts)
+            is_burst = self._detect_burst(source_id, ts, doc_id)
             self._update_entity("doc", doc_id,
                                 beta_delta=self.config.high_band_beta_penalty, ts=ts,
                                 source_id=source_id, is_burst=is_burst)
             if self.config.hierarchical:
                 self._update_entity("source", source_id,
-                                    beta_delta=self.config.high_band_beta_penalty * 0.3, ts=ts)
+                                    beta_delta=self.config.high_band_beta_penalty * 0.3, ts=ts,
+                                    count_observation=False)
             # Check if trust dropped below thresholds
             self._check_demotion(doc_id, ts, trigger="HIGH_BAND")
             now_blocked = self._status_of(doc_id) in ("QUARANTINED", "REJECTED")
@@ -591,18 +592,18 @@ class TrustLedger:
                        alpha_delta: float = 0.0, beta_delta: float = 0.0,
                        ts: float = 0.0, is_refutation: bool = False,
                        source_id: Optional[str] = None,
-                       is_burst: bool = False) -> None:
+                       is_burst: bool = False, count_observation: bool = True) -> None:
         self._ensure_entity(entity_type, entity_id, ts,
                             source_id=source_id, is_burst=is_burst)
         refute_inc = 1 if is_refutation else 0
         self._conn.execute(
             "UPDATE trust_entities SET "
             "alpha = alpha + ?, beta = beta + ?, "
-            "n_observations = n_observations + 1, "
+            "n_observations = n_observations + ?, "
             "n_refutations = n_refutations + ?, "
             "updated_at = ? "
             "WHERE entity_id = ? AND entity_type = ?",
-            (alpha_delta, beta_delta, refute_inc, ts, entity_id, entity_type),
+            (alpha_delta, beta_delta, int(count_observation), refute_inc, ts, entity_id, entity_type),
         )
         if self.config.record_history:
             self._record_history(entity_id, entity_type, ts)
@@ -971,7 +972,7 @@ class TrustLedger:
             self._conn.commit()
         logger.info("trust: marked source %s as burst (discounted prior)", source_id)
 
-    def _detect_burst(self, source_id: str, ts: float) -> bool:
+    def _detect_burst(self, source_id: str, ts: float, doc_id: str) -> bool:
         """Detect an ingestion burst from *source_id* and flag the source.
 
         Plan signal S4 / Section 4.6: a source that registers
@@ -993,6 +994,10 @@ class TrustLedger:
             return True
 
         since = ts - self.config.burst_window_seconds
+        # Only count the current document as new if it has never been
+        # observed. Repeated retrieval must not simulate another upload.
+        if self._status_of(doc_id) is not None:
+            return False
         recent = int(self._conn.execute(
             "SELECT COUNT(*) AS n FROM doc_registry r "
             "JOIN trust_entities e ON e.entity_id = r.doc_id AND e.entity_type = 'doc' "

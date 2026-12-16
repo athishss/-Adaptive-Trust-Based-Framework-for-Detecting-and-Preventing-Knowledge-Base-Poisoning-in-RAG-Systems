@@ -117,6 +117,17 @@ class PersonAPipeline:
         self.retriever = TrustWeightedRetriever(store, index, embedder, config.retrieval,
                                                 self.trust_provider)
         self.signals = SignalComputer(store, index, config.signals)
+        if config.generation.check_citations and citation_checker is None:
+            from .trust.verifier import configure_nli
+            nli = configure_nli(config.security.nli_model, config.security.nli_revision)
+            if not nli.available:
+                raise RuntimeError("citation checks requested but NLI is unavailable")
+
+            def check_claim(premise: str, hypothesis: str) -> Tuple[bool, float]:
+                label, score = nli.predict(premise, hypothesis)
+                return label == "entailment" and score >= config.security.support_threshold, score
+
+            citation_checker = check_claim
         self.generator = GroundedGenerator(llm or build_llm(config.generation), config.generation,
                                            citation_checker=citation_checker)
         self.answer_log = answer_log or AnswerLog(config.path(config.storage.answer_db))
@@ -234,7 +245,7 @@ class PersonAPipeline:
         answer_id = None
         if log:
             answer_id = self.answer_log.record(generation.record,
-                                               context_doc_ids=decision.context_doc_ids)
+                                               context_doc_ids=tuple(generation.record.trust_snapshots))
 
         queued: Tuple[VerificationResult, ...] = ()
         newly_quarantined: Tuple[str, ...] = tuple(decision.notes.get("newly_quarantined", ()))
