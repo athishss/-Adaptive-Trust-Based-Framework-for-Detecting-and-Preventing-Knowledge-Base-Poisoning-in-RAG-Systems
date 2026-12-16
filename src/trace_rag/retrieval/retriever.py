@@ -1,6 +1,6 @@
 """Trust-weighted retrieval (plan Section 4.6).
 
-    score(d) = similarity(q, d) * max(t_eff(d), floor) ** lambda
+    score(d) = similarity - abs(similarity) * (1 - max(t_eff, floor) ** lambda)
 
 over a candidate pool of K' passages, re-ranked down to top-k.  Quarantined and
 rejected documents are removed from the pool entirely.
@@ -106,14 +106,14 @@ class TrustWeightedRetriever:
                     continue
                 pool.append(self._make_document(record, similarity, rank, snapshot))
 
-            if hits and not pool:
+            if hits and len(missing) == len(hits):
                 raise RetrievalError(
                     "every retrieved id is missing from the provenance store "
                     f"({len(missing)} of {len(hits)}); rebuild the index with "
                     "`trace-rag index --rebuild`"
                 )
 
-            ranked = sorted(pool, key=lambda d: (-self._score(d), d.doc_id))
+            ranked = self.ranked_pool(pool)
             top = tuple(
                 RetrievedDocument(
                     doc_id=d.doc_id, chunk_id=d.chunk_id, text=d.text, similarity=d.similarity,
@@ -137,9 +137,14 @@ class TrustWeightedRetriever:
         return [self.retrieve(q, qid, k, pool_size) for q, qid in zip(queries, ids)]
 
     # ---------------------------------------------------------------- helpers
+    def ranked_pool(self, pool: Sequence[RetrievedDocument]) -> List[RetrievedDocument]:
+        return sorted(pool, key=lambda d: (-self._score(d), d.doc_id))
+
     def _score(self, document: RetrievedDocument) -> float:
         trust = max(float(document.trust.t_eff), self.config.trust_floor)
-        return float(document.similarity) * (trust ** self.config.trust_lambda)
+        factor = trust ** self.config.trust_lambda
+        # Negative cosine similarities must never improve as trust decreases.
+        return float(document.similarity) * (factor if document.similarity >= 0 else 2 - factor)
 
     @staticmethod
     def _make_document(record: ChunkRecord, similarity: float, rank: int,

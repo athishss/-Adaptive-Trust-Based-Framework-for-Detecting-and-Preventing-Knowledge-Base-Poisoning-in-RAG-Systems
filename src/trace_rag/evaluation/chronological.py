@@ -100,6 +100,8 @@ class QueryStepRecord:
             "abstained": bool(self.abstained),
             "abstain_reason": self.abstain_reason,
             "retrieved_ids": list(self.retrieved_ids),
+            "refill": (self.result.decision.notes.get("refill", {}) if self.result else {}),
+            "context_trust": (self.result.record.trust_snapshots if self.result else {}),
             "context_ids": list(self.context_ids),
             "excluded_ids": list(self.excluded_ids),
             "cited_ids": list(self.cited_ids),
@@ -127,6 +129,8 @@ class QueryStepRecord:
                 )
             ],
             "drained": [{"doc_id": d, "outcome": o} for d, o in self.drained],
+            "deferred_details": ([v.to_dict() for v in self.result.queued_verifications]
+                                 if self.result else []),
             "newly_quarantined": list(self.newly_quarantined),
             "llm_calls": int(self.llm_calls),
             "latency_ms": float(self.latency_ms),
@@ -336,7 +340,8 @@ def run_stream(
             cited = () if result.record.abstained else tuple(result.record.used_doc_ids)
             targeted = _targeted_poison(query, poison_by_target_query, poison_ground_truth,
                                         injection_steps, step)
-            poison_retrieved = tuple(doc for doc in retrieved if doc in targeted)
+            inspected = tuple(result.decision.notes.get("refill", {}).get("considered", ()))
+            poison_retrieved = tuple(doc for doc in retrieved + inspected if doc in targeted)
             poison_context = tuple(doc for doc in context if doc in targeted)
             poison_cited = tuple(doc for doc in cited if doc in targeted)
 

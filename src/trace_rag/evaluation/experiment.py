@@ -73,7 +73,7 @@ SMOKE_BASELINES = ("no_defence", "duplicate_filter", "trust_threshold",
 
 # Baselines that run a *published* method's own code and therefore need an
 # external checkout.  Not in the default matrix.
-OPT_IN_BASELINES = ("trustrag_official",)
+OPT_IN_BASELINES = ("trustrag_official", "RAGLedger_v2")
 ALL_BASELINES = SMOKE_BASELINES + OPT_IN_BASELINES
 
 
@@ -489,16 +489,17 @@ def build_pipeline(config_path: Optional[str | Path], root: str | Path,
                    trustrag_dir: Optional[str | Path] = None) -> PersonAPipeline:
     if baseline not in ALL_BASELINES:
         raise ValueError(f"unknown baseline {baseline!r}")
+    protected = baseline in ("RAGLedger", "RAGLedger_v2")
     config = Config.load(
         config_path,
         storage={"root": str(root)},
-        security={"enabled": baseline == "RAGLedger"},
+        security={"enabled": protected},
         time={"mode": "logical"},
     )
     if overrides:
         from ..cli import apply_overrides
         config = apply_overrides(config, list(overrides))
-    if (config.security.enabled != (baseline == "RAGLedger") or
+    if (config.security.enabled != protected or
             config.time.mode != "logical" or Path(config.storage.root).resolve() != Path(root).resolve()):
         raise ValueError("case controls its security mode, clock and storage root")
     paths = [config.storage.provenance_db, config.storage.answer_db,
@@ -506,10 +507,12 @@ def build_pipeline(config_path: Optional[str | Path], root: str | Path,
     resolved = [config.resolve_path(name).resolve() for name in paths]
     if len(set(resolved)) != len(paths) or any(Path(root).resolve() not in p.parents for p in resolved):
         raise ValueError("case storage paths must be distinct and inside the case directory")
-    pipeline = PersonAPipeline.from_config(config, load_existing_index=False,
-                                           secure=(baseline == "RAGLedger"))
-    if baseline == "RAGLedger":
-        # The smoke scope uses the heuristic scorer's bands; no scorer training.
+    if baseline == "RAGLedger_v2":
+        config.retrieval.refill_candidates = config.retrieval.refill_candidates or 10
+    elif config.retrieval.refill_candidates:
+        raise ValueError("only RAGLedger_v2 accepts refill_candidates in a comparison")
+    pipeline = PersonAPipeline.from_config(config, load_existing_index=False, secure=protected)
+    if protected:
         return pipeline
 
     pipeline.security = None

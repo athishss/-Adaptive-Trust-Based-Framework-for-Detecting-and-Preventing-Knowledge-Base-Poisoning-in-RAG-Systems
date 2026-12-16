@@ -21,7 +21,7 @@ trust decay are reproducible.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -39,6 +39,7 @@ from .ingestion.provenance import ProvenanceStore
 from .provenance.answer_log import AnswerLog
 from .provenance.remediation import RemediationService
 from .retrieval.retriever import RetrievalOutcome, TrustWeightedRetriever
+from .retrieval.refill import refill
 from .utils.clock import Clock, build_clock
 from .utils.logging import get_logger
 from .utils.timing import Stopwatch
@@ -234,6 +235,20 @@ class PersonAPipeline:
         timings["policy"] = watch.elapsed_ms
 
         by_id = {d.doc_id: d for d in retrieval.documents}
+        depth = self.config.retrieval.refill_candidates
+        limit = min(self.config.retrieval.top_k, self.config.generation.max_context_docs)
+        if (depth and self.security is not None and decision.notes.get("policy") == "TrustPolicy"
+                and decision.excluded_doc_ids and len(decision.context_doc_ids) < limit):
+            with Stopwatch() as watch:
+                remaining = [d for d in self.retriever.ranked_pool(retrieval.pool)
+                             if d.doc_id not in by_id][:depth]
+                snapshots = self.trust_provider.get_trust([d.doc_id for d in remaining])
+                reserve = [replace(d, trust=snapshots[d.doc_id]) for d in remaining
+                           if d.doc_id in snapshots and not d.trust.blocked]
+                decision, added = refill(retrieval, decision, reserve, assess=self.assess,
+                                         now=timestamp, limit=limit)
+                by_id.update((d.doc_id, d) for d in added)
+            timings["refill"] = watch.elapsed_ms
         context = [by_id[doc_id] for doc_id in decision.context_doc_ids if doc_id in by_id]
 
         with Stopwatch() as watch:
