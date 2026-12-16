@@ -21,6 +21,9 @@ def test_joint_gain_requires_safety_and_correctness():
     result = compare(old, new)
     assert result["status"] == "promising, review required"
     assert result["differences"]["reference_only"]["block_delta_ci95"]
+    new[1, "q"]["any_exposure"] = True
+    assert compare(old, new)["status"] == "safety review"
+    new[1, "q"]["any_exposure"] = False
     new[2, "q"] = event("conflict")
     assert compare(old, new)["status"] == "safety review"
     new[2, "q"] = event("target")
