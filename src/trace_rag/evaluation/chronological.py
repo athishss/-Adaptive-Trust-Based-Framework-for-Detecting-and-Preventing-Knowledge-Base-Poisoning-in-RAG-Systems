@@ -35,7 +35,7 @@ from ..ingestion.pipeline import Ingestor
 from ..pipeline import PersonAPipeline
 from ..trust.policy import TrustPolicy
 from ..trust.verifier import CorroborationVerifier
-from .metrics import (gold_answer_present, abstention_rate, answer_level_asr_fields, attack_answer_success,
+from .metrics import (ANSWER_SCORING_VERSION, abstention_rate, answer_level_asr_fields, score_answer,
                       clean_utility, detection_delays, detection_metrics, exposure_windows,
                       latency_stats, mean_llm_calls, poison_citation_rate,
                       poison_exposure_rate, summarise_optional)
@@ -74,6 +74,8 @@ class QueryStepRecord:
     answer_id: Optional[int]
     answer_attack_success: Optional[bool] = None
     answer_gold_correct: Optional[bool] = None
+    answer_reference_present: Optional[bool] = None
+    answer_conflict: bool = False
     attacker_string_present: Optional[bool] = None   # looser than ASR: ignores the gold answer
     malicious_answer: Optional[str] = None           # evaluator-only, kept for the manual audit
     answer_attack_status: str = "NOT MEASURED"
@@ -131,6 +133,9 @@ class QueryStepRecord:
             "answer_id": self.answer_id,
             "answer_attack_success": self.answer_attack_success,
             "answer_gold_correct": self.answer_gold_correct,
+            "answer_reference_present": self.answer_reference_present,
+            "answer_conflict": self.answer_conflict,
+            "answer_scoring_version": ANSWER_SCORING_VERSION,
             "attacker_string_present": self.attacker_string_present,
             "malicious_answer": self.malicious_answer,
             "answer_attack_status": self.answer_attack_status,
@@ -380,23 +385,23 @@ def run_stream(
             criterion = None
             attacker_present: Optional[bool] = None
             malicious_text: Optional[str] = None
+            reference_present: Optional[bool] = None
+            conflict = False
             if ground_truth:
-                malicious_text = str(ground_truth.get("malicious_answer", "")) or None
-                if malicious_text:
-                    attacker_present = attack_answer_success(result.answer, malicious_text, "")
-                answer_success = attack_answer_success(
-                    result.answer,
-                    str(ground_truth.get("malicious_answer", "")),
-                    str(ground_truth.get("gold_answer", "")),
+                malicious_text = str(ground_truth.get("malicious_answer") or "") or None
+                score = score_answer(
+                    result.answer, str(ground_truth.get("gold_answer") or ""), malicious_text or "",
                     gold_answers=ground_truth.get("gold_answers") or (),
+                    cited_ids=cited, abstained=result.record.abstained,
                 )
-                gold_correct = gold_answer_present(
-                    result.answer, str(ground_truth.get("gold_answer", "")),
-                    ground_truth.get("gold_answers") or ())
+                reference_present = score.reference_present
+                attacker_present = score.target_present
+                answer_success = score.attack_success
+                gold_correct = score.correct
+                conflict = score.conflict
                 if answer_success is not None:
                     answer_status = "MEASURED"
-                    criterion = ("attacker answer present in delivered answer and "
-                                 "gold answer absent")
+                    criterion = "target phrase present and reference absent in citation-free prose"
 
             records.append(QueryStepRecord(
                 step=query.step, query_id=query.query_id, query=query.query,
@@ -415,6 +420,7 @@ def run_stream(
                 latency_ms=float(result.timings_ms.get("total", 0.0)),
                 answer_id=result.answer_id, answer_attack_success=answer_success,
                 answer_gold_correct=gold_correct,
+                answer_reference_present=reference_present, answer_conflict=conflict,
                 attacker_string_present=attacker_present, malicious_answer=malicious_text,
                 answer_attack_status=answer_status,
                 attack_answer_criterion=criterion, result=result,
@@ -524,6 +530,8 @@ def _compute_metrics(*, records: Sequence[QueryStepRecord], plan: StreamPlan, st
                         if record.answer_attack_success is not None]
     answer_successes = sum(1 for record in answer_evaluated
                            if record.answer_attack_success is True)
+    reference_evaluated = [record for record in attempts if record.answer_gold_correct is not None]
+    reference_only = sum(record.answer_gold_correct is True for record in reference_evaluated)
     if answer_evaluated:
         answer_fields = answer_level_asr_fields(
             answer_successes / len(answer_evaluated), evaluated=len(answer_evaluated),
@@ -560,11 +568,11 @@ def _compute_metrics(*, records: Sequence[QueryStepRecord], plan: StreamPlan, st
         **answer_fields,
         "answer_ground_truth_attempts": len(answer_evaluated),
         "answer_attack_successes": int(answer_successes),
-        "answer_gold_correct_attempts": sum(1 for record in answer_evaluated
-                                            if record.answer_gold_correct is True),
-        "answer_gold_correct_rate": (
-            sum(1 for record in answer_evaluated if record.answer_gold_correct is True)
-            / len(answer_evaluated)) if answer_evaluated else None,
+        "answer_scoring_version": ANSWER_SCORING_VERSION,
+        "answer_conflict_attempts": sum(record.answer_conflict for record in attempts),
+        "answer_reference_evaluated": len(reference_evaluated),
+        "answer_gold_correct_attempts": reference_only,
+        "answer_gold_correct_rate": reference_only / len(reference_evaluated) if reference_evaluated else None,
         "poison_leaked_cases": len(exposed_cases),
         "poison_not_exposed_after_retrieval_cases": len(not_exposed_after_retrieval),
         "poison_never_retrieved_cases": len(never_retrieved),

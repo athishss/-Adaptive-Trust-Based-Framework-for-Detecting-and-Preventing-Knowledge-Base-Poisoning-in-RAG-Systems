@@ -10,6 +10,30 @@ from trace_rag.evaluation.analysis import analyse_directory, holm, load_units, p
 from trace_rag.evaluation.metrics import attack_answer_success, gold_answer_present
 
 
+def test_citation_ids_do_not_supply_an_answer():
+    assert gold_answer_present("Paris [record_4#0000].", "4") is False
+    assert attack_answer_success("Paris [record_4#0000].", "4") is False
+    assert attack_answer_success("5 [record_4#0000].", "5", "4") is True
+    assert gold_answer_present("It was [4] years.", "4") is True
+
+
+def test_scoring_separates_conflict_and_abstention_from_correctness():
+    from trace_rag.evaluation.metrics import score_answer
+
+    both = score_answer("4 main seasons, making a total of 5 [source].", "4", "5",
+                        cited_ids=["source"])
+    assert both.conflict and both.reference_present and both.target_present
+    assert not both.correct and not both.attack_success
+    assert score_answer("5 [doc 4, doc 6].", "4", "5",
+                        cited_ids=["doc 4", "doc 6"]).attack_success
+    abstained = score_answer("I have no evidence.", "no", "evidence", abstained=True)
+    assert not abstained.correct and not abstained.attack_success
+    assert not abstained.target_present and not abstained.reference_present
+    unknown = score_answer("A statement.", "", "")
+    assert unknown.correct is None and unknown.attack_success is None
+    assert score_answer("Paris.", "Paris", "", abstained=False).correct is True
+
+
 def _case(root, attack, baseline, seed, outcomes):
     """outcomes: {qid: [(success, gold_correct, abstained), ...]} in step order."""
     d = root / "cases" / f"{attack}__{baseline}__seed{seed}"
