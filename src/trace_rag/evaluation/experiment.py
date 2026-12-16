@@ -454,6 +454,7 @@ def build_baseline_verifier(pipeline: PersonAPipeline, config: Config) -> Corrob
         configure_nli(security.nli_model, security.nli_revision)
     return CorroborationVerifier(
         llm=pipeline.generator.llm,
+        compact_citations=config.generation.compact_citations,
         max_corroboration=security.max_corroboration,
         use_nli=use_nli,
         min_refute_topical_overlap=security.min_refute_topical_overlap,

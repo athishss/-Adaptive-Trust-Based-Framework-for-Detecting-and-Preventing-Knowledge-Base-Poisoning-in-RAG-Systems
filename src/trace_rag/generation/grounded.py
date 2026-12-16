@@ -16,9 +16,9 @@ from ..config import GenerationConfig
 from ..contracts import AnswerRecord, Citation, LLMResponse, RetrievedDocument, TrustStatus
 from ..utils.logging import get_logger
 from ..utils.timing import Stopwatch
-from .citations import check_citations, citation_precision, evidence_mass, parse_citations
+from .citations import CITATION_PATTERN, check_citations, citation_precision, evidence_mass, parse_citations
 from .llm import generate_with_messages
-from .prompts import build_answer_messages, messages_to_prompt
+from .prompts import COMPACT_INSTRUCTION, build_answer_messages, local_references, messages_to_prompt
 
 logger = get_logger(__name__)
 
@@ -69,7 +69,11 @@ class GroundedGenerator:
                                  trust_snapshots, step, prompt="", response=None,
                                  timestamp=timestamp)
 
-        messages = build_answer_messages(query, documents)
+        if self.config.compact_citations:
+            visible = local_references(documents)
+            messages = build_answer_messages(query, visible, system=COMPACT_INSTRUCTION)
+        else:
+            messages = build_answer_messages(query, documents)
         prompt = messages_to_prompt(messages)
         with Stopwatch() as watch:
             try:
@@ -93,6 +97,18 @@ class GroundedGenerator:
                                  trust_snapshots, step, prompt, response, watch.elapsed_ms,
                                  timestamp=timestamp)
 
+        if self.config.compact_citations:
+            # Validate in the prompt namespace before substituting any real ID.
+            # An unknown ID cannot be resolved by guessing the intended document.
+            aliases = {alias.doc_id: doc.doc_id for alias, doc in zip(visible, documents)}
+            _, unknown, _ = parse_citations(text, visible)
+            if unknown:
+                return self._abstain(query, query_id, "invalid_citations", documents, excluded,
+                                     trust_snapshots, step, prompt, response, watch.elapsed_ms,
+                                     invalid=unknown, timestamp=timestamp)
+            text = CITATION_PATTERN.sub(
+                lambda match: "[" + ", ".join(aliases.get(k.strip(), "") for k in
+                                               match.group(1).split(",")) + "]", text)
         citations, invalid, cleaned = parse_citations(text, documents)
         try:
             citations = check_citations(citations, documents, self.citation_checker)

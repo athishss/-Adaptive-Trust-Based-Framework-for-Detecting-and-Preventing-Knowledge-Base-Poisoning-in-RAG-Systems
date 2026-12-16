@@ -96,6 +96,7 @@ def attach_security(pipeline, config: Optional[Config] = None) -> Optional[Secur
             configure_nli(security.nli_model, security.nli_revision)
         verifier = CorroborationVerifier(
             llm=pipeline.generator.llm,
+            compact_citations=pipeline.config.generation.compact_citations,
             max_corroboration=security.max_corroboration,
             use_nli=use_nli,
             min_refute_topical_overlap=security.min_refute_topical_overlap,

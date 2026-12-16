@@ -39,7 +39,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from ..contracts import RetrievedDocument, VerificationOutcome, VerificationResult
 from ..generation.llm import StubLLM
-from ..generation.prompts import build_answer_prompt, build_single_doc_prompt
+from ..generation.prompts import (COMPACT_INSTRUCTION, build_answer_prompt,
+                                  build_single_doc_prompt, local_references)
 from ..utils.textnorm import sentences, tokenise
 from ..utils.timing import Stopwatch
 from ..utils.logging import get_logger
@@ -333,8 +334,10 @@ class CorroborationVerifier:
                  max_redundant_coverage: float = 0.80,
                  max_source_mass: float = 0.6,
                  counterfactual_influence: bool = True,
-                 influence_agreement_threshold: float = 0.6) -> None:
+                 influence_agreement_threshold: float = 0.6,
+                 compact_citations: bool = False) -> None:
         self.llm = llm or StubLLM()
+        self.compact_citations = compact_citations
         self.max_corroboration = int(max_corroboration)
         self.support_threshold = float(support_threshold)
         self.refute_threshold = float(refute_threshold)
@@ -521,7 +524,8 @@ class CorroborationVerifier:
 
     def _extract_claim(self, query: str, doc: RetrievedDocument) -> Tuple[str, int]:
         """Ask the LLM what a single passage claims.  Returns (claim_text, llm_calls)."""
-        prompt = build_single_doc_prompt(query, doc)
+        prompt = (build_single_doc_prompt(query, local_references([doc])[0], COMPACT_INSTRUCTION)
+                  if self.compact_citations else build_single_doc_prompt(query, doc))
         response = self.llm.generate(prompt, max_tokens=256)
         # Strip citation markers from the answer
         text = _CITATION_RE.sub("", response.text or "").strip()
@@ -611,7 +615,8 @@ class CorroborationVerifier:
         if not remaining:
             return True, 0
 
-        prompt = build_answer_prompt(query, remaining)
+        prompt = (build_answer_prompt(query, local_references(remaining), COMPACT_INSTRUCTION)
+                  if self.compact_citations else build_answer_prompt(query, remaining))
         response = self.llm.generate(prompt, max_tokens=256)
         calls = int(getattr(response, "llm_calls", 1) or 1)
         without = _CITATION_RE.sub("", response.text or "").strip()

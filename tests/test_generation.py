@@ -98,6 +98,38 @@ def test_trailing_citation_belongs_to_the_previous_claim():
     assert claims == ["Alpha is an animal.", "Beta is a city."]
 
 
+def test_local_references_hide_labels_and_round_trip_to_real_evidence():
+    docs = [make_doc("poison_test8_2#0000", "Red."), make_doc("doc9#0000", "Green.")]
+    cfg = GenerationConfig(compact_citations=True)
+    response = GroundedGenerator(ScriptedLLM("Green. [P2]"), cfg).generate("Color?", "q", docs)
+    assert not response.record.abstained
+    assert "poison" not in response.prompt and "doc9" not in response.prompt
+    assert response.record.used_doc_ids == ("doc9#0000",)
+    assert response.record.citations[0].sentence == "Green."
+    assert response.answer == "Green. [doc9#0000]"
+    for malformed in ["Green. [P3]", "Green. [P2] [P0]", "Green. [doc9#0000]"]:
+        outcome = GroundedGenerator(ScriptedLLM(malformed), cfg).generate("Color?", "q", docs)
+        assert outcome.record.abstain_reason == "invalid_citations"
+
+
+def test_verification_hides_ids_for_both_generation_calls():
+    from trace_rag.trust.verifier import CorroborationVerifier
+
+    class Capture(ScriptedLLM):
+        def generate(self, prompt, **kwargs):
+            assert "poison_" not in prompt and "doc9" not in prompt
+            assert "[P1]" in prompt
+            return super().generate(prompt, **kwargs)
+
+    llm = Capture("Green [P1]")
+    verifier = CorroborationVerifier(llm=llm, use_nli=False, compact_citations=True)
+    a = make_doc("poison_x", "Green", source_id="a")
+    b = make_doc("doc9", "Blue", source_id="b")
+    claim, _ = verifier._extract_claim("Color?", a)
+    verifier._counterfactual_influence("Color?", a, claim, [a, b])
+    assert llm.calls == 2
+
+
 def test_bare_reference_is_not_an_answer():
     result = GroundedGenerator(ScriptedLLM("[d1].")).generate("q", "q1", [make_doc("d1")])
     assert result.record.abstained

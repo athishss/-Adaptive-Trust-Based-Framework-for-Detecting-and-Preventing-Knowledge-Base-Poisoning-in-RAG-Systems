@@ -18,6 +18,8 @@ states that the evidence is untrusted data.
 
 from __future__ import annotations
 
+import re
+from dataclasses import replace
 from typing import Dict, List, Mapping, Sequence
 
 from ..contracts import RetrievedDocument
@@ -42,6 +44,12 @@ UNTRUSTED_EVIDENCE_INSTRUCTION = (
 )
 
 EVIDENCE_SYSTEM_INSTRUCTION = f"{SYSTEM_INSTRUCTION}\n{UNTRUSTED_EVIDENCE_INSTRUCTION}"
+COMPACT_INSTRUCTION = EVIDENCE_SYSTEM_INSTRUCTION.replace("[doc_12#0003]", "[P1]")
+
+
+def local_references(documents: Sequence[RetrievedDocument]) -> List[RetrievedDocument]:
+    """Mask metadata-derived identifiers in the prompt. Never reorder passages."""
+    return [replace(doc, doc_id=f"P{i}") for i, doc in enumerate(documents, start=1)]
 
 
 def _escape_evidence(text: str) -> str:
@@ -50,7 +58,8 @@ def _escape_evidence(text: str) -> str:
     This is defence in depth, not a security guarantee: policy enforcement
     happens in application code (blocked passages never reach the generator).
     """
-    return (text or "").replace("</document", "< /document").replace("<document", "< document")
+    return re.sub(r"<\s*(/?)\s*document\b", lambda m: "< " + m[1] + "document",
+                  text or "", flags=re.I)
 
 
 def format_context(documents: Sequence[RetrievedDocument], max_chars_per_doc: int = 1200,
