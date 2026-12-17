@@ -168,6 +168,7 @@ class TrustSettings(BaseModel):
     quarantine_t_eff: float = Field(0.20, ge=0.0, le=1.0)
     monitored_t_eff: float = Field(0.60, ge=0.0, le=1.0)
     high_band_beta_penalty: float = Field(0.3, ge=0.0)
+    confirmed_source_penalties: bool = False
     burst_trust_discount: float = Field(0.3, ge=0.0, le=1.0)
     burst_window_seconds: float = Field(60.0, gt=0)
     burst_min_docs: int = Field(4, ge=1)

@@ -178,6 +178,7 @@ class TrustConfig:
 
     # ---- HIGH-band passive penalty ----
     high_band_beta_penalty: float = 0.3
+    confirmed_source_penalties: bool = False
 
     # ---- Burst-aware Sybil defence (Section 4.5 / 4.6 / B2) ----
     burst_trust_discount: float = 0.3  # burst sources: prior reduced by this factor
@@ -424,7 +425,9 @@ class TrustLedger:
             self._update_entity("doc", doc_id,
                                 beta_delta=self.config.high_band_beta_penalty, ts=ts,
                                 source_id=source_id, is_burst=is_burst)
-            if self.config.hierarchical:
+            # A suspicious passage can still be demoted immediately. In V3
+            # only a subsequent REFUTE propagates this risk across the source.
+            if self.config.hierarchical and not self.config.confirmed_source_penalties:
                 self._update_entity("source", source_id,
                                     beta_delta=self.config.high_band_beta_penalty * 0.3, ts=ts,
                                     count_observation=False)
