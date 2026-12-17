@@ -1,6 +1,8 @@
 # RAGLedger
 
-**For the matched study**, start with the [Colab run guide](docs/RAGLEDGER_MATCHED_RUN.md).
+**Start here · [Open ragledger_v2_matched.ipynb in Colab](https://colab.research.google.com/github/athishss/-Adaptive-Trust-Based-Framework-for-Detecting-and-Preventing-Knowledge-Base-Poisoning-in-RAG-Systems/blob/real-data-integration/notebooks/ragledger_v2_matched.ipynb).**
+Use a T4 GPU, leave `STAGE = "smoke"` and run all cells. This one notebook handles
+the entire v2 comparison. See the [run guide](docs/RAGLEDGER_MATCHED_RUN.md).
 The [archived Qwen audit](docs/RAGLEDGER_QWEN_REPLAY.md) separates historical and
 corrected scores. The [comparison notes](docs/RAGLEDGER_DEFENCE_EVIDENCE.md)
 explain which external results can be compared. The refill candidate is opt-in.
