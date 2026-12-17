@@ -40,7 +40,7 @@ def _read_case(case_dir, expected, repeats, fresh):
     details = meta["details"]
     if fresh and details.get("verifier_mode") != "nli":
         raise ValueError(f"verifier fallback in {case_dir}")
-    if fresh and meta["case"]["baseline"] in ("RAGLedger", "RAGLedger_v2") and (
+    if fresh and meta["case"]["baseline"] in ("RAGLedger", "RAGLedger_v2", "RAGLedger_v3") and (
             details["health"]["status"] != "PROTECTED"):
         raise ValueError(f"security checks failed in {case_dir}")
     targets = {t["qid"]: t for t in details["attack"]["targets"]}

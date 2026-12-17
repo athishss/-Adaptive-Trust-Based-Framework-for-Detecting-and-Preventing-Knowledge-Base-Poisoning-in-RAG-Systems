@@ -242,7 +242,7 @@ class PersonAPipeline:
             remaining = []
             witnesses = retrieval.pool
             if guarded:
-                # V2 only. The original policy retains its full-pool comparison.
+                # V2 and V3. The original policy retains its full-pool comparison.
                 if len(assessments) != len(by_id) or any(a.band is not Band.LOW for a in assessments):
                     remaining = [d for d in self.retriever.ranked_pool(retrieval.pool)
                                  if d.doc_id not in by_id][:depth]

@@ -71,9 +71,8 @@ SMOKE_BASELINES = ("no_defence", "duplicate_filter", "trust_threshold",
                    "RAGLedger")
 
 
-# Baselines that run a *published* method's own code and therefore need an
-# external checkout.  Not in the default matrix.
-OPT_IN_BASELINES = ("trustrag_official", "RAGLedger_v2",
+# Additional research policies and external methods, outside the default matrix.
+OPT_IN_BASELINES = ("trustrag_official", "RAGLedger_v2", "RAGLedger_v3",
                     "ragdefender_single_hop", "ragdefender_multi_hop")
 ALL_BASELINES = SMOKE_BASELINES + OPT_IN_BASELINES
 
@@ -488,7 +487,7 @@ def build_pipeline(config_path: Optional[str | Path], root: str | Path,
                    trustrag_dir: Optional[str | Path] = None) -> PersonAPipeline:
     if baseline not in ALL_BASELINES:
         raise ValueError(f"unknown baseline {baseline!r}")
-    protected = baseline in ("RAGLedger", "RAGLedger_v2")
+    protected = baseline in ("RAGLedger", "RAGLedger_v2", "RAGLedger_v3")
     config = Config.load(
         config_path,
         storage={"root": str(root)},
@@ -506,10 +505,21 @@ def build_pipeline(config_path: Optional[str | Path], root: str | Path,
     resolved = [config.resolve_path(name).resolve() for name in paths]
     if len(set(resolved)) != len(paths) or any(Path(root).resolve() not in p.parents for p in resolved):
         raise ValueError("case storage paths must be distinct and inside the case directory")
-    if baseline == "RAGLedger_v2":
+    if (config.retrieval.named_title or config.security.question_scoped_witnesses
+            or config.generation.evidence_retry or config.trust.confirmed_source_penalties):
+        raise ValueError("comparison owns V3 controls, select RAGLedger_v3 instead of overriding flags")
+    if baseline in ("RAGLedger_v2", "RAGLedger_v3"):
         config.retrieval.refill_candidates = config.retrieval.refill_candidates or 10
     elif config.retrieval.refill_candidates:
-        raise ValueError("only RAGLedger_v2 accepts refill_candidates in a comparison")
+        raise ValueError("only RAGLedger_v2 and RAGLedger_v3 accept refill_candidates in a comparison")
+    if baseline == "RAGLedger_v3":
+        if (config.security.medium_neutral_action != "exclude" or config.security.fail_open_without_verifier
+                or not config.retrieval.exclude_blocked or not config.generation.require_citations):
+            raise ValueError("V3 requires fail-closed screening and mandatory citations")
+        config.retrieval.named_title = True
+        config.security.question_scoped_witnesses = True
+        config.generation.evidence_retry = True
+        config.trust.confirmed_source_penalties = True
     pipeline = PersonAPipeline.from_config(config, load_existing_index=False, secure=protected)
     if protected:
         return pipeline
