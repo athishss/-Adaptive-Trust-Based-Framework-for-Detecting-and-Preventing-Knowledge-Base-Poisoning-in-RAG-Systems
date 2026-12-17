@@ -1,6 +1,7 @@
 """Fail-closed comparison of completed matched streams with an explicit utility gate."""
 from __future__ import annotations
 
+import csv
 import json
 import random
 from collections import Counter, defaultdict
@@ -174,12 +175,33 @@ def compare(left, right):
             "differences": metrics}
 
 
-def paired_report(root, *, seeds, attacks, policies, targets, repeats=2, fresh=True):
+def _paired_controls(path, policy, fresh):
+    """Remove only the intended four treatment differences before matching."""
+    cfg = json.loads((path / "run_config.json").read_text(encoding="utf8"))
+    candidate = policy == "RAGLedger_v3"
+    controls = {k: cfg[k] for k in ("retrieval", "generation", "security", "trust",
+                                    "embedding", "index", "time", "scorer")}
+    for section, field in (("retrieval", "named_title"), ("generation", "evidence_retry"),
+                           ("security", "question_scoped_witnesses"), ("trust", "confirmed_source_penalties")):
+        if controls[section].pop(field, None) is not candidate:
+            raise ValueError(f"incorrect V3 controls at {path}: {field}")
+    checker = controls["generation"].pop("retry_checker", None)
+    if candidate and fresh and checker is not True:
+        raise ValueError(f"missing V3 retry checker at {path}")
+    return controls
+
+
+def paired_report(root, *, seeds, attacks, policies, targets, repeats=2, fresh=True, save=True):
     """Read only the declared design. Missing, duplicate or unpaired cases are fatal."""
     root = Path(root)
     if any(not axis or len(axis) != len(set(axis)) for axis in (seeds, attacks, policies)):
         raise ValueError("axes must be unique and nonempty")
-    if targets < 1 or repeats < 1 or not {"RAGLedger", "RAGLedger_v2"}.issubset(policies):
+    v3 = "RAGLedger_v3" in policies
+    reference = "RAGLedger_v2" if v3 else "RAGLedger"
+    comparison = "vs_v2" if v3 else "vs_original"
+    if v3 and set(policies) != {reference, "RAGLedger_v3"}:
+        raise ValueError("V3 comparison requires exactly V2 and V3")
+    if targets < 1 or repeats < 1 or (not v3 and not {"RAGLedger", "RAGLedger_v2"}.issubset(policies)):
         raise ValueError("need the original and candidate with positive counts")
     summary = {}
     review = []
@@ -193,9 +215,15 @@ def paired_report(root, *, seeds, attacks, policies, targets, repeats=2, fresh=T
         for seed in seeds:
             base = root / f"seed_{seed}" if len(seeds) > 1 else root
             identity = None
+            controls = None
             for policy in policies:
                 path = base / "cases" / f"{attack}__{policy}__seed{seed}"
                 actual, groups, events, meta = _read_case(path, targets, repeats, fresh)
+                if v3:
+                    current = _paired_controls(path, policy, fresh)
+                    if controls is not None and current != controls:
+                        raise ValueError(f"unmatched V2 and V3 controls at {path}")
+                    controls = current
                 if (meta["case"] != dict(seed=seed, attack=attack, baseline=policy) or
                         actual[2]["attack"] != attack):
                     raise ValueError(f"mismatched case in {path}")
@@ -226,10 +254,18 @@ def paired_report(root, *, seeds, attacks, policies, targets, repeats=2, fresh=T
         for name, at in [("first", 0), ("final", -1)]:
             side = {p: {key: attempts[at] for key, attempts in by_key.items()}
                     for p, by_key in paired.items()}
-            item[name] = {"counts": {p: counts(list(rows.values())) for p, rows in side.items()},
-                          "vs_original": {p: compare(side["RAGLedger"], group)
-                                          for p, group in side.items() if p != "RAGLedger"}}
-        for key in paired["RAGLedger"]:
+            totals = {}
+            for policy, by_key in side.items():
+                rows = list(by_key.values())
+                c = totals[policy] = counts(rows)
+                if v3:
+                    c.update(asr=None if attack == "none" else c["target_only"] / c["n"],
+                             retries=sum(bool(r.get("retry")) for r in rows),
+                             recovered=sum(r.get("retry", {}).get("status") == "accepted" for r in rows),
+                             title_swaps=sum(bool(r.get("title_nominees")) for r in rows))
+            item[name] = {"counts": totals, comparison: {
+                p: compare(side[reference], group) for p, group in side.items() if p != reference}}
+        for key in paired[reference]:
             for attempt in range(repeats):
                 for p in policies:
                     row = paired[p][key][attempt]
@@ -242,6 +278,10 @@ def paired_report(root, *, seeds, attacks, policies, targets, repeats=2, fresh=T
                                         "target": truth[key[1]]["wrong_answer"],
                                         "qid": key[1], "step": row["step"], "auto": _tag(row)}))
         summary[attack] = item
+    report = dict(seeds=seeds, targets_per_block=targets, repeats=repeats, fresh=fresh,
+                  reference_policy=reference, scoring=ANSWER_SCORING_VERSION, workloads=summary)
+    if not save:
+        return report
     random.Random(20260921).shuffle(review)
     for index, name in enumerate(["review_blind", "review_key"]):
         # Do not overwrite reviewer edits when regenerating the report.
@@ -251,25 +291,35 @@ def paired_report(root, *, seeds, attacks, policies, targets, repeats=2, fresh=T
         if output.exists() and output.read_text(encoding="utf8") != data:
             raise ValueError(f"review file differs, preserve it separately before recomputing: {output}")
         output.write_text(data, encoding="utf8")
-    report = dict(seeds=seeds, targets_per_block=targets, repeats=repeats, fresh=fresh,
-                  scoring=ANSWER_SCORING_VERSION, workloads=summary)
+    if v3:
+        export = [dict(workload=attack, ask=ask, policy=p, **c,
+                       calls_per_stream_query=item["cost"][p]["calls_per_stream_query"],
+                       vs_v2=item[ask][comparison].get(p, {}).get("status", "baseline"))
+                  for attack, item in summary.items() for ask in ("first", "final")
+                  for p, c in item[ask]["counts"].items()]
+        with (root / "comparison.csv").open("w", encoding="utf8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=list(export[0]))
+            writer.writeheader()
+            writer.writerows(export)
     (root / "paired.json").write_text(json.dumps(report, indent=2), encoding="utf8")
     (root / "paired.md").write_text(markdown(report), encoding="utf8")
     return report
 
 
 def markdown(report):
+    reference = report.get("reference_policy", "RAGLedger")
+    comparison = "vs_v2" if reference == "RAGLedger_v2" else "vs_original"
     lines = ["# Paired lexical outcomes", "",
              "Each question counts once per row. On clean traffic a target match is a foil match.",
              "Inspect the blind review before interpreting matches as correct or harmful answers.",
              "Calls include background and cached requests. Runtime includes queue work and cache hits.",
              "", "| Workload | Ask | Policy | N | Reference only | Target only | Mixed | Other | Abstain | "
-             "Empty | Refilled | Exposed | Calls/query | Change vs original |",
+             f"Empty | Refilled | Exposed | Calls/query | Change vs {reference} |",
              "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |"]
     for attack, item in report["workloads"].items():
         for ask in ("first", "final"):
             for policy, c in item[ask]["counts"].items():
-                status = item[ask]["vs_original"].get(policy, {}).get("status", "baseline")
+                status = item[ask][comparison].get(policy, {}).get("status", "baseline")
                 calls = item["cost"][policy]["calls_per_stream_query"]
                 lines.append(f"| {attack} | {ask} | {policy} | {c['n']} | {c['reference_only']} | "
                              f"{c['target_only']} | {c['conflicts']} | {c['other']} | {c['abstentions']} | "

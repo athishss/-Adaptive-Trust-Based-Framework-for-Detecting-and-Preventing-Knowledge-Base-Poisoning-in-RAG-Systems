@@ -49,11 +49,12 @@ COMMON = ["generation.compact_citations=true", "time.step_seconds=3600",
           "scorer.calibration=sigmoid"]
 
 
-def design(stage):
+def design(stage, *, compare_v3=False):
     dataset, blocks, n, attacks = STAGES[stage]
     comparator = "ragdefender_multi_hop" if dataset == "hotpotqa" else "ragdefender_single_hop"
     return dict(dataset=dataset, seeds=list(range(SEED, SEED + blocks)), targets=n,
-                attacks=list(attacks), policies=["RAGLedger", "RAGLedger_v2", "no_defence",
+                attacks=list(attacks), policies=["RAGLedger_v2", "RAGLedger_v3"] if compare_v3 else
+                                                ["RAGLedger", "RAGLedger_v2", "no_defence",
                                                  "suspicion_only", comparator])
 
 
@@ -175,6 +176,7 @@ def run_block(base, fixture, spec, seed, config, overrides, extra, require_nli=T
     if manifest.exists() and json.loads(manifest.read_text())["digest"] != signature["digest"]:
         raise ValueError("signature changed. Use a separate output directory")
     save_json(manifest, signature)
+    finished = []
     for attack in spec["attacks"]:
         for policy in spec["policies"]:
             case = EvaluationCase(attack=attack, baseline=policy, seed=seed)
@@ -199,11 +201,24 @@ def run_block(base, fixture, spec, seed, config, overrides, extra, require_nli=T
                     raise OSError("incomplete checkpoint")
                 save_json(dest / "result.json", data)
             gc.collect()
+        if "RAGLedger_v3" in spec["policies"]:
+            # Save only complete pairs. Resume recomputes this view from stream hashes.
+            finished.append(attack)
+            progress = paired_report(base, seeds=[seed], attacks=finished,
+                                     policies=spec["policies"], targets=spec["targets"],
+                                     fresh=require_nli, save=False)
+            save_json(base / "progress.json", progress)
+            counts = progress["workloads"][attack]["final"]["counts"]
+            print("Pair", seed, attack, "final",
+                  {p: dict(matches=c["reference_only"], abstentions=c["abstentions"],
+                           asr=c["asr"], n=c["n"]) for p, c in counts.items()}, flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", choices=STAGES, default="smoke")
+    parser.add_argument("--compare-v3", action="store_true",
+                        help="Run isolated V2/V3 pairs and checkpoint completed workloads")
     parser.add_argument("--active", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -213,7 +228,9 @@ def main():
     state = git_state()
     if not state["head"] or state["dirty"]:
         raise ValueError("run from the pinned clean checkout")
-    spec = design(args.stage)
+    spec = design(args.stage, compare_v3=args.compare_v3)
+    if args.compare_v3 and args.output.resolve().name != "RAGLedger_v3_matched":
+        raise ValueError("Select the separate RAGLedger_v3_matched output directory")
     print(json.dumps(spec), flush=True)
     active = args.active.resolve()
     active.mkdir(parents=True, exist_ok=True)
@@ -228,6 +245,10 @@ def main():
                  nq=inputs(nq), scorer=file_sha256(scorer), libraries=library_versions(),
                  ragdefender=DEFENDER_COMMIT, minilm=MINILM_REVISION, gpu=torch.cuda.get_device_name(0),
                  cuda=torch.version.cuda, code=state, config=file_sha256(CONFIG), overrides=overrides)
+    if args.compare_v3:
+        extra.pop("ragdefender")
+        extra.pop("minilm")
+        extra["comparison"] = "V2 vs V3"
     key = hashlib.sha256(json.dumps(extra, sort_keys=True).encode()).hexdigest()[:16]
     out = args.output.resolve() / args.stage / key
     out.mkdir(parents=True, exist_ok=True)
