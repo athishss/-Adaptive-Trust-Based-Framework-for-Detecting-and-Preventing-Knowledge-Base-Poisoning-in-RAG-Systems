@@ -40,9 +40,10 @@ def test_staged_case_saves_only_durable_results_and_resumes(tmp_path, monkeypatc
     assert paired["workloads"]["none"]["first"]["counts"]["RAGLedger_v2"]["n"] == 2
 
 
-def test_matched_notebook_tracks_the_code_and_has_no_saved_outputs():
+@pytest.mark.parametrize("version", ["v2", "v3"])
+def test_matched_notebook_tracks_the_code_and_has_no_saved_outputs(version):
     root = runner.ROOT
-    path = root / "notebooks/ragledger_v2_matched.ipynb"
+    path = root / f"notebooks/ragledger_{version}_matched.ipynb"
     cells = json.loads(path.read_text(encoding="utf8"))["cells"]
     sources = []
     for c in cells:
@@ -52,10 +53,23 @@ def test_matched_notebook_tracks_the_code_and_has_no_saved_outputs():
             ast.parse(sources[-1])
     code = "\n".join(sources)
     assert 'STAGE = "smoke"' in code
-    assert runner.GENERATOR in code and runner.DEFENDER_COMMIT in code
+    assert runner.GENERATOR in code
+    if version == "v2":
+        assert runner.DEFENDER_COMMIT in code and "--compare-v3" not in code
+    else:
+        assert "RAGLedger_v3_matched" in code and "MyDrive/RAGLedger_matched" not in code
+        assert "--compare-v3" in code and "comparison.csv" in code
+        assert "accuracy_proxy" in code and "abstention_rate" in code and "asr" in code
+        assert "vs_v2" in code and "progress.json" in code
     assert "scripts/paired_colab.py" in code
     if (root / ".git").exists():
         pin = next(line.split('"')[1] for line in code.splitlines() if line.startswith("PINNED_COMMIT = "))
         subprocess.run(["git", "merge-base", "--is-ancestor", pin, "HEAD"], cwd=root, check=True)
-        subprocess.run(["git", "diff", "--exit-code", "--stat", pin, "HEAD", "--", "src", "config",
-                        "tests", "scripts", "pyproject.toml"], cwd=root, check=True)
+        release = "HEAD"
+        if version == "v2":
+            # The in-flight V2 study has its own immutable implementation and notebook.
+            release = "02a703589192aeea35691857c333397fb3f2a488"
+            assert pin == "a117ec9bf6961eb6d8456f6b442bd43f5b130b84"
+            subprocess.run(["git", "diff", "--exit-code", release, "--", str(path)], cwd=root, check=True)
+        subprocess.run(["git", "diff", "--exit-code", "--stat", pin, release, "--", "src", "config",
+                        "tests", "scripts", "constraints", "pyproject.toml"], cwd=root, check=True)
