@@ -412,8 +412,6 @@ def build_case_plan(fixture: Fixture, attack: str, seed: int = 20260921,
         "poison_step": poison_step,
         "target_steps": sorted(target_by_step),
         "target_repeats": repeat_targets,
-        "smoke_scope": ("bundled mini corpus, hashing embedder, stub LLM; "
-                        "not a benchmark result"),
         "slow_burn_warmup_same_source": attack == "slow_burn",
         "hit_and_run_fresh_sources": attack == "hit_and_run",
         "signal_evasion_claim": ("literal query removed from payload; S3/S6 not evaded"

@@ -101,6 +101,8 @@ class QueryStepRecord:
             "abstain_reason": self.abstain_reason,
             "retrieved_ids": list(self.retrieved_ids),
             "refill": (self.result.decision.notes.get("refill", {}) if self.result else {}),
+            "verification_pool_ids": (self.result.decision.notes.get("verification_pool_ids")
+                                      if self.result else None),
             "context_trust": (self.result.record.trust_snapshots if self.result else {}),
             "context_ids": list(self.context_ids),
             "excluded_ids": list(self.excluded_ids),

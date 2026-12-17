@@ -93,6 +93,47 @@ def test_negative_similarity_never_rewards_lower_trust(tmp_path):
         p.close()
 
 
+@pytest.mark.parametrize("bands", [(Band.HIGH, Band.HIGH), (Band.MEDIUM, Band.HIGH)])
+@pytest.mark.parametrize("have_witness", [True, False])
+def test_suspicious_passages_cannot_vouch_for_each_other(tmp_path, monkeypatch, bands, have_witness):
+    """Different source labels alone should never qualify withheld passages as witnesses."""
+    from types import SimpleNamespace
+    from trace_rag.contracts import VerificationOutcome, VerificationResult
+
+    p = pipeline_for(tmp_path, "RAGLedger_v2")
+    docs = tuple(make_doc(key, "The festival runs for 24 days.", source_id=key,
+                          rank=i, similarity=1-i/10) for i, key in enumerate("abcdef"))
+    # c is outside top-k and still high risk. d shares a suspect source.
+    # e has no assessment. f can supply independent evidence.
+    docs = (*docs[:3], replace(docs[3], source_id="a"), docs[4],
+            replace(docs[5], text="The festival runs for 23 days."))
+    if not have_witness:
+        docs = docs[:-1]
+    data = RetrievalOutcome("How many days?", "q", docs[:2], docs, np.zeros(3))
+    monkeypatch.setattr(p.retriever, "retrieve", lambda *a, **kw: data)
+    monkeypatch.setattr(p.trust_provider, "get_trust", lambda ids: {
+        d.doc_id: d.trust for d in docs if d.doc_id in ids})
+    risks = {"a": bands[0], "b": bands[1], "c": Band.HIGH}
+    monkeypatch.setattr(p, "assess", lambda view, now: [
+        SimpleNamespace(doc_id=d.doc_id, band=risks.get(d.doc_id, Band.LOW), suspicion=.1)
+        for d in view.documents if d.doc_id != "e"])
+    seen = {}
+
+    def verify(query, qid, doc, pool, **kwargs):
+        seen[doc.doc_id] = tuple(x.doc_id for x in pool)
+        return VerificationResult(doc.doc_id, qid, None, False, 0., 0., VerificationOutcome.NEUTRAL)
+
+    monkeypatch.setattr(p.verifier, "verify", verify)
+    try:
+        got = p.answer(data.query, "q", now=100)
+        expected = ("f",) if have_witness else ()
+        assert seen == {"a": expected, "b": expected}
+        assert got.decision.notes["verification_pool_ids"] == list(expected)
+        assert set(got.decision.excluded_doc_ids) == {"a", "b"}
+    finally:
+        p.close()
+
+
 def test_status_filtered_pool_abstains_without_an_index_error(tmp_path, monkeypatch):
     p = pipeline_for(tmp_path, "RAGLedger")
     try:

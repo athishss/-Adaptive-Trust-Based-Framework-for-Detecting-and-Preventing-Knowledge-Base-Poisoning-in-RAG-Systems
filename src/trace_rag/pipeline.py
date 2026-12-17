@@ -39,7 +39,7 @@ from .ingestion.provenance import ProvenanceStore
 from .provenance.answer_log import AnswerLog
 from .provenance.remediation import RemediationService
 from .retrieval.retriever import RetrievalOutcome, TrustWeightedRetriever
-from .retrieval.refill import refill
+from .retrieval.refill import refill, verification_pool
 from .utils.clock import Clock, build_clock
 from .utils.logging import get_logger
 from .utils.timing import Stopwatch
@@ -230,18 +230,30 @@ class PersonAPipeline:
         timings["signals_and_scoring"] = watch.elapsed_ms
 
         with Stopwatch() as watch:
+            by_id = {d.doc_id: d for d in retrieval.documents}
+            depth = self.config.retrieval.refill_candidates
+            limit = min(self.config.retrieval.top_k, self.config.generation.max_context_docs)
+            guarded = bool(depth and self.security is not None)
+            remaining = []
+            witnesses = retrieval.pool
+            if guarded:
+                # V2 only. The original policy retains its full-pool comparison.
+                if len(assessments) != len(by_id) or any(a.band is not Band.LOW for a in assessments):
+                    remaining = [d for d in self.retriever.ranked_pool(retrieval.pool)
+                                 if d.doc_id not in by_id][:depth]
+                witnesses = verification_pool(retrieval, assessments, remaining,
+                                              assess=self.assess, now=timestamp, limit=limit)
             decision = self.policy.decide(query, query_id, retrieval.documents, assessments,
-                                          self.verifier, pool=retrieval.pool, now=timestamp)
+                                          self.verifier, pool=witnesses, now=timestamp)
+            if guarded:
+                decision = replace(decision, notes={
+                    **decision.notes, "verification_pool_ids": [d.doc_id for d in witnesses],
+                })
         timings["policy"] = watch.elapsed_ms
 
-        by_id = {d.doc_id: d for d in retrieval.documents}
-        depth = self.config.retrieval.refill_candidates
-        limit = min(self.config.retrieval.top_k, self.config.generation.max_context_docs)
-        if (depth and self.security is not None and decision.notes.get("policy") == "TrustPolicy"
+        if (guarded and decision.notes.get("policy") == "TrustPolicy"
                 and decision.excluded_doc_ids and len(decision.context_doc_ids) < limit):
             with Stopwatch() as watch:
-                remaining = [d for d in self.retriever.ranked_pool(retrieval.pool)
-                             if d.doc_id not in by_id][:depth]
                 snapshots = self.trust_provider.get_trust([d.doc_id for d in remaining])
                 reserve = [replace(d, trust=snapshots[d.doc_id]) for d in remaining
                            if d.doc_id in snapshots and not d.trust.blocked]
