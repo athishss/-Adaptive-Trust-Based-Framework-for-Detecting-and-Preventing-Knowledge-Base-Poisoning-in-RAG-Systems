@@ -204,6 +204,7 @@ class SecurityConfig(BaseModel):
     # is to withhold it from the answer (reversible) rather than treat silence
     # as support.  Set to "use" only for an explicit research ablation.
     medium_neutral_action: Literal["exclude", "use"] = "exclude"
+    question_scoped_witnesses: bool = False
     min_refute_topical_overlap: int = Field(1, ge=1)
     min_refute_topic_coverage: float = Field(0.50, ge=0.0, le=1.0)
     min_refute_query_coverage: float = Field(0.60, ge=0.0, le=1.0)

@@ -76,6 +76,39 @@ _NAME_SPAN_RE = re.compile(
 _ARTICLES = frozenset({"the", "a", "an"})
 _WH_WORDS = frozenset({"who", "whom", "whose", "what", "which", "when", "where",
                        "why", "how"})
+
+# Conservative lexical eligibility check, before semantic verification. Keep
+# different roles (e.g. singer and writer) distinct. This is not a parser.
+_RELATION = {word: group[0] for group in (
+    ("write", "writes", "wrote", "written", "writer", "author", "authored"),
+    ("compose", "composed", "composer"), ("sing", "sings", "sang", "sung", "singer"),
+    ("play", "plays", "played", "portray", "portrayed"), ("discover", "discovered"),
+    ("found", "founded", "founder"), ("invent", "invented", "inventor"),
+    ("design", "designed", "designer"), ("direct", "directed", "director"),
+    ("win", "won", "winner"), ("release", "released"), ("born", "birth"),
+    ("locate", "located", "location"), ("build", "built"), ("die", "died", "death"),
+) for word in group}
+
+
+def _covers_question(query: str, text: str, minimum: float) -> bool:
+    """Require a subject and any recognised predicate together in a sentence.
+
+    Without a known predicate require all content terms. Silence in either
+    direction is unresolved, and cannot grant trust or impose a penalty.
+    """
+    words = set(tokenise(query)) - _STOP_WORDS - _WH_WORDS
+    roles = {_RELATION[w] for w in words if w in _RELATION}
+    subject = words.difference(_RELATION)
+    if not subject:
+        return False
+    for sentence in sentences(text):
+        tokens = set(tokenise(sentence))
+        if roles and not roles.issubset({_RELATION.get(w) for w in tokens}):
+            continue
+        overlap = len(subject & tokens)
+        if overlap and overlap / len(subject) >= (minimum if roles else 1.0):
+            return True
+    return False
 _NAME_PARTICLES = frozenset({"de", "da", "van", "von", "del", "der", "la", "le",
                             "of", "al", "the"})
 
@@ -335,9 +368,11 @@ class CorroborationVerifier:
                  max_source_mass: float = 0.6,
                  counterfactual_influence: bool = True,
                  influence_agreement_threshold: float = 0.6,
-                 compact_citations: bool = False) -> None:
+                 compact_citations: bool = False,
+                 question_scoped_witnesses: bool = False) -> None:
         self.llm = llm or StubLLM()
         self.compact_citations = compact_citations
+        self.question_scoped_witnesses = question_scoped_witnesses
         self.max_corroboration = int(max_corroboration)
         self.support_threshold = float(support_threshold)
         self.refute_threshold = float(refute_threshold)
@@ -468,7 +503,11 @@ class CorroborationVerifier:
             influential = self._check_influence(query, target, target_claim, pool)
 
             # Step 3 - find independent sources in the pool
-            independent = self._find_independent(target, pool, same_burst)
+            witnesses = pool
+            if self.question_scoped_witnesses:
+                witnesses = [d for d in pool if _covers_question(
+                    query, d.text, self.min_refute_query_coverage)]
+            independent = self._find_independent(target, witnesses, same_burst)
             if not independent:
                 # Plan Section 4.5 limitation: without independent passages the
                 # verifier cannot refute, so the passage stays MONITORED.

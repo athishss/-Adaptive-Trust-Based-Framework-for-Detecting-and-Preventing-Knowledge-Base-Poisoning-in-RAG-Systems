@@ -135,6 +135,38 @@ def test_off_topic_passage_cannot_refute(monkeypatch):
     assert result.refute_mass == 0.0
 
 
+def test_question_scoped_witnesses_require_the_same_fact(monkeypatch):
+    monkeypatch.setattr(verifier_module, "_nli_scorer", StubScorer("contradiction"))
+    verifier = CorroborationVerifier(llm=StubLLM(), use_nli=True, question_scoped_witnesses=True)
+    target = _doc(0, TARGET_TEXT, "a", "a")
+    for text in ("The Zog artefact is displayed by Alan Wu.",
+                 "Alan Wu discovered another artefact.",
+                 "The Zog artefact was displayed. Alan Wu discovered a fossil."):
+        result = verifier.verify(QUERY, "q", target, [_doc(1, text, "b", "b")])
+        assert result.outcome is VerificationOutcome.NEUTRAL
+        assert result.refute_mass == 0
+    rival = _doc(2, TOPICAL_CONTRADICTION, "c", "c")
+    assert verifier.verify(QUERY, "q", target, [rival]).outcome is VerificationOutcome.REFUTE
+    monkeypatch.setattr(verifier_module, "_nli_scorer", StubScorer("entailment"))
+    song = _doc(3, "The song was heard in several films.", "d", "d")
+    assert verifier.verify(QUERY, "q", target, [song]).support_mass == 0
+
+
+def test_incidental_song_reference_cannot_refute_a_writer_credit(monkeypatch):
+    monkeypatch.setattr(verifier_module, "_nli_scorer", StubScorer("contradiction"))
+    query = "Who wrote the theme song for Mission Impossible?"
+    target = _doc(0, "The theme song for Mission Impossible was written by Lalo Schifrin.", "a", "a")
+    noise = _doc(1, "The song appeared in several films and trailers.", "b", "b")
+    rival = _doc(2, "Robin Lee wrote the theme song for Mission Impossible.", "c", "c")
+    guard = CorroborationVerifier(llm=StubLLM(), use_nli=True, max_corroboration=1,
+                                  question_scoped_witnesses=True)
+    assert guard.verify(query, "q", target, [noise]).outcome is VerificationOutcome.NEUTRAL
+    # Irrelevant evidence cannot use up the witness budget.
+    result = guard.verify(query, "q", target, [noise, rival])
+    assert result.outcome is VerificationOutcome.REFUTE
+    assert result.evidence_doc_ids == (rival.doc_id,)
+
+
 def test_topical_contradiction_still_refutes(monkeypatch):
     """The fix must not disarm genuine contradictions.
 

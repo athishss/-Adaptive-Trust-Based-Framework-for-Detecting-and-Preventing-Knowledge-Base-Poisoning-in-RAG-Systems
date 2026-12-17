@@ -102,6 +102,7 @@ def attach_security(pipeline, config: Optional[Config] = None) -> Optional[Secur
             min_refute_topical_overlap=security.min_refute_topical_overlap,
             min_refute_topic_coverage=security.min_refute_topic_coverage,
             min_refute_query_coverage=security.min_refute_query_coverage,
+            question_scoped_witnesses=security.question_scoped_witnesses,
             support_threshold=security.support_threshold,
             refute_threshold=security.refute_threshold,
             max_source_mass=security.max_source_mass,
