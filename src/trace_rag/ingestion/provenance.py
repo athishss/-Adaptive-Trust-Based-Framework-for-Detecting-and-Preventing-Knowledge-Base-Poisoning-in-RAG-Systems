@@ -239,6 +239,16 @@ class ProvenanceStore:
         return version
 
     # ------------------------------------------------------------------- read
+    def title_revision(self) -> tuple[int, int]:
+        """Invalidate title lookups on local writes and other SQLite writers."""
+        with self._lock:
+            return self._conn.total_changes, self._conn.execute("PRAGMA data_version").fetchone()[0]
+
+    def chunk_titles(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._conn.execute(
+                "SELECT c.chunk_id,d.title FROM chunks c JOIN documents d ON d.doc_id=c.doc_id"))
+
     def get_chunk(self, chunk_id: str) -> Optional[ChunkRecord]:
         with self._lock:
             row = self._conn.execute("SELECT * FROM chunks WHERE chunk_id = ?", (chunk_id,)).fetchone()

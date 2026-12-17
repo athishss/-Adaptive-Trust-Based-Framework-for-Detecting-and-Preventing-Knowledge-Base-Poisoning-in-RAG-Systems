@@ -63,6 +63,7 @@ class RetrievalConfig(BaseModel):
     trust_lambda: float = Field(1.0, ge=0.0, description="score = sim * t_eff ** lambda")
     trust_floor: float = Field(0.05, ge=0.0, le=1.0, description="cold-start fairness floor")
     exclude_blocked: bool = True
+    named_title: bool = False
     refill_candidates: int = Field(0, ge=0, description="V2 screens witnesses and refills from this many extra candidates")
 
 

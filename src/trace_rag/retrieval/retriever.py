@@ -12,7 +12,7 @@ Person C measures that effect (clean recall for new sources).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -23,6 +23,7 @@ from ..contracts import (NullTrustProvider, RetrievedDocument, TrustProvider,
 from ..ingestion.provenance import ChunkRecord, ProvenanceStore
 from ..utils.logging import get_logger
 from ..utils.timing import Stopwatch
+from .titles import TitleIndex
 
 logger = get_logger(__name__)
 
@@ -64,6 +65,8 @@ class TrustWeightedRetriever:
         self.embedder = embedder
         self.config = config or RetrievalConfig()
         self.trust = trust_provider or NullTrustProvider()
+        self._titles: Optional[TitleIndex] = None
+        self._title_revision = None
 
     # ------------------------------------------------------------------ core
     def retrieve(self, query: str, query_id: str = "q0", k: Optional[int] = None,
@@ -114,6 +117,8 @@ class TrustWeightedRetriever:
                 )
 
             ranked = self.ranked_pool(pool)
+            if self.config.named_title and ranked:
+                ranked, pool = self._include_title(query, query_vector, ranked, pool, k, blocked)
             top = tuple(
                 RetrievedDocument(
                     doc_id=d.doc_id, chunk_id=d.chunk_id, text=d.text, similarity=d.similarity,
@@ -137,6 +142,40 @@ class TrustWeightedRetriever:
         return [self.retrieve(q, qid, k, pool_size) for q, qid in zip(queries, ids)]
 
     # ---------------------------------------------------------------- helpers
+    def _include_title(self, query, vector, ranked, pool, k, blocked):
+        revision = self.store.title_revision()
+        if self._titles is None or self._title_revision != revision:
+            self._titles = TitleIndex(self.store.chunk_titles())
+            self._title_revision = revision
+        titles = self._titles
+        key = titles.nominate(query)
+        selected = ranked[:k]
+        promoted = None
+        if (key and k > 1 and len(selected) == k and key not in blocked
+                and all(d.doc_id != key for d in selected)):
+            candidate = next((d for d in pool if d.doc_id == key), None)
+            if candidate is None:
+                # Require an actual indexed passage and a current trust snapshot.
+                # Never substitute a lexical score for the similarity feature.
+                embedding = self.index.get_vector(key)
+                record = self.store.get_chunk(key)
+                trust = self.trust.get_trust([key]).get(key)
+                if embedding is not None and record and trust and not trust.blocked:
+                    similarity = float(np.dot(vector, embedding))
+                    if np.isfinite(similarity):
+                        candidate = self._make_document(record, similarity, len(pool), trust)
+                        pool.append(candidate)
+            if candidate is not None and not candidate.trust.blocked:
+                selected[-1] = candidate
+                promoted = key
+
+        def annotate(d):
+            return replace(d, metadata={**d.metadata, "title": titles.titles.get(d.doc_id, ""),
+                                        "via_title": d.doc_id == promoted})
+
+        # The nominee goes through the same signals, policy and refill as any hit.
+        return [annotate(d) for d in selected], [annotate(d) for d in pool]
+
     def ranked_pool(self, pool: Sequence[RetrievedDocument]) -> List[RetrievedDocument]:
         return sorted(pool, key=lambda d: (-self._score(d), d.doc_id))
 
