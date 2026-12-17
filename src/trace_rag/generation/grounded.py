@@ -9,7 +9,7 @@ keeps the system from repeating a poisoned claim it cannot corroborate.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, Optional, Sequence, Tuple
 
 from ..config import GenerationConfig
@@ -19,6 +19,7 @@ from ..utils.timing import Stopwatch
 from .citations import CITATION_PATTERN, check_citations, citation_precision, evidence_mass, parse_citations
 from .llm import generate_with_messages
 from .prompts import COMPACT_INSTRUCTION, build_answer_messages, local_references, messages_to_prompt
+from .retry import retry_messages, validate_retry
 
 logger = get_logger(__name__)
 
@@ -34,6 +35,7 @@ class GenerationOutcome:
     raw_response: Optional[LLMResponse]
     prompt: str
     invalid_citations: Tuple[str, ...] = ()
+    retry: dict = field(default_factory=dict)
 
     @property
     def answer(self) -> str:
@@ -42,16 +44,51 @@ class GenerationOutcome:
 
 class GroundedGenerator:
     def __init__(self, llm, config: Optional[GenerationConfig] = None,  # type: ignore[no-untyped-def]
-                 citation_checker: Optional[Callable[[str, str], Tuple[bool, float]]] = None) -> None:
+                 citation_checker: Optional[Callable[[str, str], Tuple[bool, float]]] = None,
+                 retry_checker: Optional[Callable[[str, str], Tuple[bool, float]]] = None) -> None:
         self.llm = llm
         self.config = config or GenerationConfig()
         if self.config.check_citations and citation_checker is None:
             raise ValueError("generation.check_citations requires a citation_checker")
         self.citation_checker = citation_checker
+        self.retry_checker = retry_checker or citation_checker
 
     def generate(self, query: str, query_id: str, documents: Sequence[RetrievedDocument],
                  excluded_doc_ids: Sequence[str] = (), step: int = 0,
                  now: Optional[float] = None) -> GenerationOutcome:
+        if self.config.evidence_retry:
+            documents = [d for d in documents if d.doc_id not in excluded_doc_ids]
+        first = self._generate_once(query, query_id, documents, excluded_doc_ids, step, now)
+        reason = first.record.abstain_reason
+        if not self.config.evidence_retry or reason not in ("no_citations", "model_abstained"):
+            return first
+        if self.retry_checker is None:
+            return replace(first, retry={"initial_reason": reason, "status": "checker_unavailable"})
+        allowed = [d for d in documents if d.doc_id in first.record.trust_snapshots
+                   and not d.trust.blocked][:self.config.max_context_docs]
+        messages = retry_messages(query, allowed)
+        response = None
+        recovered = None
+        with Stopwatch() as watch:
+            try:
+                response = generate_with_messages(self.llm, messages, max_tokens=self.config.max_tokens)
+                audit, recovered = validate_retry(
+                    response.text, query, allowed, self.retry_checker, self.config.abstain_evidence_mass)
+            except Exception as exc:  # keep the first abstention on a backend or NLI failure
+                logger.warning("evidence retry failed for %s: %s", query_id, type(exc).__name__)
+                audit = {"status": "check_error" if response else "generation_error"}
+        audit["initial_reason"] = reason
+        record = replace(first.record, latency_ms=first.record.latency_ms + watch.elapsed_ms,
+                         llm_calls=first.record.llm_calls + (response.llm_calls if response else 1))
+        if recovered is None:
+            return replace(first, record=record, retry=audit)
+        answer, citation, mass = recovered
+        record = replace(record, answer=f"{answer} [{citation.doc_id}]", abstained=False,
+                         abstain_reason=None, citations=(citation,), used_doc_ids=(citation.doc_id,),
+                         evidence_mass=mass, model=response.model)
+        return GenerationOutcome(record, response, messages_to_prompt(messages), retry=audit)
+
+    def _generate_once(self, query, query_id, documents, excluded_doc_ids, step, now):
         # Defence in depth: policy already removes blocked passages, but a
         # quarantined document must never reach the generator even if a caller
         # assembled the context list itself.

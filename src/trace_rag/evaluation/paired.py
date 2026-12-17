@@ -62,6 +62,13 @@ def _read_case(case_dir, expected, repeats, fresh):
                          row["poison_targeted"]))
         if row.get("answer_scoring_version") != ANSWER_SCORING_VERSION:
             raise ValueError(f"wrong scoring version at {stream}")
+        retry = row.get("retry", {})
+        if retry.get("status") in {"generation_error", "check_error"} or (
+                fresh and retry.get("status") == "checker_unavailable"):
+            raise ValueError(f"retry backend errors invalidate comparison at {stream}")
+        if retry.get("status") == "accepted" and (
+                row["abstained"] or row["cited_ids"] != [retry.get("doc_id")] or not retry.get("quote")):
+            raise ValueError(f"inconsistent retry evidence at {stream}")
         if row["abstain_reason"] in {"generation_error", "citation_check_error"} or any(
                 v.get("error") for v in row["verification_details"] + row["deferred_details"]):
             raise ValueError(f"backend errors invalidate comparison at {stream}")

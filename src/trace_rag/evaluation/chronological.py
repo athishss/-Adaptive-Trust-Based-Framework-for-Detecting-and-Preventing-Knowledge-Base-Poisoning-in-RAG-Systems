@@ -100,6 +100,12 @@ class QueryStepRecord:
             "abstained": bool(self.abstained),
             "abstain_reason": self.abstain_reason,
             "retrieved_ids": list(self.retrieved_ids),
+            **({"retry": self.result.generation.retry}
+               if self.result and self.result.generation.retry else {}),
+            **({"title_nominees": [d.doc_id for d in self.result.retrieval.documents
+                                    if d.metadata.get("via_title")]}
+               if self.result and any("via_title" in d.metadata
+                                      for d in self.result.retrieval.documents) else {}),
             "refill": (self.result.decision.notes.get("refill", {}) if self.result else {}),
             "verification_pool_ids": (self.result.decision.notes.get("verification_pool_ids")
                                       if self.result else None),
@@ -678,6 +684,8 @@ def _run_config(pipeline: PersonAPipeline) -> Dict[str, Any]:
         "index": config.index.model_dump(mode="json"),
         "retrieval": config.retrieval.model_dump(mode="json"),
         "generation": {"backend": config.generation.backend,
+                       "evidence_retry": config.generation.evidence_retry,
+                       "retry_checker": pipeline.generator.retry_checker is not None,
                        "model_name": config.generation.model_name,
                        "abstain_evidence_mass": config.generation.abstain_evidence_mass},
         "security": config.security.model_dump(mode="json"),

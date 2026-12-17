@@ -87,6 +87,7 @@ class QueryResult:
             "query_id": self.query_id,
             "query": self.query,
             "answer": self.record.to_dict(),
+            **({"retry": self.generation.retry} if self.generation.retry else {}),
             "retrieved": [d.to_dict() for d in self.retrieval.documents],
             "assessments": [a.to_dict() for a in self.assessments],
             "decision": self.decision.to_dict(),
@@ -118,7 +119,9 @@ class PersonAPipeline:
         self.retriever = TrustWeightedRetriever(store, index, embedder, config.retrieval,
                                                 self.trust_provider)
         self.signals = SignalComputer(store, index, config.signals)
-        if config.generation.check_citations and citation_checker is None:
+        retry_checker = citation_checker
+        need_retry_check = config.generation.evidence_retry and config.security.verifier == "nli"
+        if (config.generation.check_citations or need_retry_check) and citation_checker is None:
             from .trust.verifier import configure_nli
             nli = configure_nli(config.security.nli_model, config.security.nli_revision)
             if not nli.available:
@@ -128,9 +131,11 @@ class PersonAPipeline:
                 label, score = nli.predict(premise, hypothesis)
                 return label == "entailment" and score >= config.security.support_threshold, score
 
-            citation_checker = check_claim
+            if config.generation.check_citations:
+                citation_checker = check_claim
+            retry_checker = check_claim
         self.generator = GroundedGenerator(llm or build_llm(config.generation), config.generation,
-                                           citation_checker=citation_checker)
+                                           citation_checker=citation_checker, retry_checker=retry_checker)
         self.answer_log = answer_log or AnswerLog(config.path(config.storage.answer_db))
         self.remediation = RemediationService(self.answer_log)
         self.security: Optional[Any] = None
