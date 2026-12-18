@@ -1,8 +1,15 @@
 # RAGLedger
 
-**Start here · [Open ragledger_v2_matched.ipynb in Colab](https://colab.research.google.com/github/athishss/-Adaptive-Trust-Based-Framework-for-Detecting-and-Preventing-Knowledge-Base-Poisoning-in-RAG-Systems/blob/real-data-integration/notebooks/ragledger_v2_matched.ipynb).**
-Use a T4 GPU, leave `STAGE = "smoke"` and run all cells. This one notebook handles
-the entire v2 comparison. See the [run guide](docs/RAGLEDGER_MATCHED_RUN.md).
+**[Compare V2 and V3 in Colab](https://colab.research.google.com/github/athishss/-Adaptive-Trust-Based-Framework-for-Detecting-and-Preventing-Knowledge-Base-Poisoning-in-RAG-Systems/blob/real-data-integration/notebooks/ragledger_v3_matched.ipynb)**
+
+Select a T4 GPU, leave `STAGE = "smoke"` and run all cells. After the eight
+smoke cases, use `diagnostic` for the 60-question comparison. Read the
+[V3 evaluation guide](docs/RAGLEDGER_V3_COMPARISON.md) for metrics and resume instructions.
+
+**[Resume the separate five-policy V2 study](https://colab.research.google.com/github/athishss/-Adaptive-Trust-Based-Framework-for-Detecting-and-Preventing-Knowledge-Base-Poisoning-in-RAG-Systems/blob/real-data-integration/notebooks/ragledger_v2_matched.ipynb)**
+
+The original [V2 run guide](docs/RAGLEDGER_MATCHED_RUN.md) and pinned notebook
+still apply to existing checkpoints under `MyDrive/RAGLedger_matched`.
 The [archived Qwen audit](docs/RAGLEDGER_QWEN_REPLAY.md) separates historical and
 corrected scores. The [comparison notes](docs/RAGLEDGER_DEFENCE_EVIDENCE.md)
 explain which external results can be compared. The refill candidate is opt-in.
